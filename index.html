@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=11">
+  <link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
   <header class="topbar">
@@ -127,6 +127,10 @@
     <!-- WORKOUTS -->
     <section id="view-workout" class="view">
       <div id="celebrate" class="card celebrate hidden" role="status"></div>
+      <div id="plan-card" class="card">
+        <h3>Start a workout</h3>
+        <div id="plan-list"></div>
+      </div>
       <form id="workout-form" class="card form" autocomplete="off" novalidate>
         <h3 id="workout-form-title">Log workout</h3>
         <div class="grid2">
@@ -139,6 +143,7 @@
           <button type="button" class="btn" id="add-ex">+ Strength exercise</button>
           <button type="button" class="btn" id="add-cardio">+ Cardio</button>
           <button type="button" class="btn" id="start-rest" title="Start the rest timer">⏱ Rest timer</button>
+          <button type="button" class="btn" id="save-template" title="Save these exercises as a template">💾 Save as template</button>
         </div>
         <label class="mt"><span>Note (optional)</span><input type="text" name="note" maxlength="140" placeholder="e.g. felt strong, short on time"></label>
         <div class="row">
@@ -225,9 +230,10 @@
         <p class="hint">Everyone using this device can have their own profile. Each one keeps its own weight, measurements, workouts and settings. Switch profiles from the button at the top.</p>
         <ul class="entries profile-list" id="profile-list"></ul>
       </div>
+      <div class="card" id="sync-card"></div>
       <div class="card">
         <h3>Data for <span id="data-owner"></span></h3>
-        <p class="hint">Everything is stored only in this browser on this device. Download a backup now and then, and use it to move a profile to another phone or computer.</p>
+        <p class="hint">Your data is stored in this browser on this device (and, if you turn on sync, as an encrypted copy on the server). Download a backup now and then to be safe.</p>
         <div class="row wrap">
           <button class="btn" id="export-json">Download backup (.json)</button>
           <button class="btn" id="export-csv">Export body stats (.csv)</button>
@@ -265,6 +271,6 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

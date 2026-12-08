@@ -38,6 +38,9 @@
     weights: [],       // { id, date: 'YYYY-MM-DD', kg, note }
     measurements: [],  // { id, date, values: { site: cm | % }, note }
     workouts: [],      // { id, date, name, note, exercises: [{ name, sets: [{ reps, kg }] }] }
+    templates: [],     // { id, name, days: [0-6], exercises: [{ type, name, sets } | { type: 'cardio', name, min }] }
+    // When each entry/setting last changed, so two devices' copies can be merged when syncing.
+    clock: { e: {}, del: {}, s: 0, p: 0 },
   });
 
   function load(id) {
@@ -113,7 +116,27 @@
           .filter(e => (e.type === 'cardio' ? e.min > 0 : e.sets.length)),
       }))
       .filter(w => w.exercises.length);
-    return { settings: s, weights: sortByDate(weights), measurements: sortByDate(measurements), workouts: sortByDate(workouts) };
+    const templates = (Array.isArray(data.templates) ? data.templates : [])
+      .filter(t => t && typeof t.name === 'string' && t.name.trim() && Array.isArray(t.exercises))
+      .map(t => ({
+        id: safeId(t.id), name: t.name.trim().slice(0, 40),
+        days: Array.isArray(t.days) ? [...new Set(t.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [],
+        exercises: t.exercises
+          .filter(e => e && typeof e.name === 'string' && e.name.trim())
+          .slice(0, 30)
+          .map(e => (e.type === 'cardio'
+            ? { type: 'cardio', name: e.name.trim().slice(0, 60), min: Number.isFinite(+e.min) && +e.min > 0 ? +e.min : 0 }
+            : { type: 'strength', name: e.name.trim().slice(0, 60), sets: Number.isInteger(e.sets) && e.sets > 0 && e.sets <= 20 ? e.sets : 3 })),
+      }))
+      .filter(t => t.exercises.length);
+    const ck = data.clock && typeof data.clock === 'object' ? data.clock : {};
+    const stamps = o => {
+      const r = {};
+      if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (/^[a-z0-9]{1,40}$/i.test(k) && Number.isFinite(v) && v > 0) r[k] = v;
+      return r;
+    };
+    const clock = { e: stamps(ck.e), del: stamps(ck.del), s: Number.isFinite(ck.s) ? ck.s : 0, p: Number.isFinite(ck.p) ? ck.p : 0 };
+    return { settings: s, weights: sortByDate(weights), measurements: sortByDate(measurements), workouts: sortByDate(workouts), templates, clock };
   }
 
   // ---------- Profiles index ----------
@@ -124,9 +147,13 @@
     try {
       const idx = JSON.parse(localStorage.getItem(INDEX_KEY));
       if (idx && Array.isArray(idx.list)) {
-        const list = idx.list.filter(p => p && okId(p.id)).map(p => ({
-          id: p.id, name: cleanName(p.name) || 'Me', avatar: AVATARS.includes(p.avatar) ? p.avatar : AVATARS[0],
-        }));
+        const list = idx.list.filter(p => p && okId(p.id)).map(p => {
+          const out = { id: p.id, name: cleanName(p.name) || 'Me', avatar: AVATARS.includes(p.avatar) ? p.avatar : AVATARS[0] };
+          if (p.sync && typeof p.sync.code === 'string' && /^[A-Z2-9]{20}$/.test(p.sync.code)) {
+            out.sync = { code: p.sync.code, rev: Number.isInteger(p.sync.rev) ? p.sync.rev : 0, at: +p.sync.at || 0 };
+          }
+          return out;
+        });
         if (list.length) return { active: list.some(p => p.id === idx.active) ? idx.active : list[0].id, list };
       }
     } catch (e) { /* fall through to a fresh index */ }
@@ -179,12 +206,35 @@
     try { localStorage.setItem(INDEX_KEY, JSON.stringify(profiles)); } catch (e) { toast('Could not save profiles'); }
   }
 
-  function save() {
+  // Change tracking for sync: compare with the last saved copy and timestamp what changed.
+  const COLLS = ['weights', 'measurements', 'workouts', 'templates'];
+  function snapshot() {
+    const m = new Map(), p = activeProfile();
+    for (const k of COLLS) for (const x of state[k]) m.set(x.id, JSON.stringify(x));
+    return { pid: profiles.active, m, s: JSON.stringify(state.settings), p: p.name + '|' + p.avatar };
+  }
+  let snap = snapshot();
+  function stamp() {
+    if (!snap || snap.pid !== profiles.active) { snap = snapshot(); return; }
+    const now = Date.now(), c = state.clock, cur = snapshot();
+    for (const [id, j] of cur.m) if (snap.m.get(id) !== j) { c.e[id] = now; delete c.del[id]; }
+    for (const id of snap.m.keys()) if (!cur.m.has(id)) { c.del[id] = now; delete c.e[id]; }
+    if (cur.s !== snap.s) c.s = now;
+    if (cur.p !== snap.p) c.p = now;
+    snap = cur;
+  }
+  function persist() {
     try {
       localStorage.setItem(dataKey(profiles.active), JSON.stringify(state));
+      return true;
     } catch (e) {
       toast('Could not save — storage may be full or blocked');
+      return false;
     }
+  }
+  function save() {
+    stamp();
+    if (persist()) scheduleSync();
   }
 
   // ---------- Helpers ----------
@@ -480,6 +530,7 @@
     f.birth.max = todayStr();
     renderRestSettings();
     renderRemindSettings();
+    renderSync();
     f.weightUnit.value = s.weightUnit;
     f.lengthUnit.value = s.lengthUnit;
     f.height.value = s.heightCm ? round1(toL(s.heightCm)) : '';
@@ -1018,6 +1069,7 @@
   }
 
   function renderWorkouts() {
+    renderPlan();
     renderReady();
     renderDatalist();
     renderWorkoutList();
@@ -1348,7 +1400,10 @@
     } else if (!r.weighDays.length && lastW && !weighedToday && daysBetween(lastW.date, today) >= 7) {
       items.push(`<li><span>⚖️ It's been ${daysBetween(lastW.date, today)} days since your last weigh-in.</span><button class="btn small" data-goto="weight">Log weight</button></li>`);
     }
-    if (r.trainDays.includes(dow) && !trainedToday) {
+    const plan = templatesToday();
+    if (plan.length && !trainedToday) {
+      items.push(`<li><span>🏋️ Today: ${esc(plan.map(t => t.name).join(' + '))}</span><button class="btn small primary" data-start-template="${plan[0].id}">Start</button></li>`);
+    } else if (r.trainDays.includes(dow) && !trainedToday) {
       items.push(`<li><span>🏋️ Training day today.</span><button class="btn small primary" data-goto="workout">Log workout</button></li>`);
     }
     const s = streakInfo();
@@ -1431,7 +1486,8 @@
     ];
   }
   $('#remind-ics').addEventListener('click', () => {
-    const r = state.settings.remind;
+    const r = { ...state.settings.remind };
+    if (!r.trainDays.length) r.trainDays = [...new Set(state.templates.flatMap(t => t.days))].sort();
     if (!r.weighDays.length && !r.trainDays.length) { toast('Pick at least one weigh-in or training day first'); return; }
     let lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FitTrack//Reminders//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
     if (r.weighDays.length) lines = lines.concat(icsEvent('weigh', 'Weigh in - FitTrack', 'Time to log your weight in FitTrack.', r.weighDays, r.weighTime));
@@ -1607,6 +1663,421 @@
     if (restCfg().vibrate && navigator.vibrate) navigator.vibrate([300, 120, 300]);
   });
 
+  // ---------- Templates & weekly plan ----------
+  const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+  const draftIsEmpty = () => ui.draft.every(ex => !ex.name.trim() && (ex.type === 'cardio' ? !ex.min && !ex.dist && !ex.kcal : ex.sets.every(s => !s.reps && !s.w)));
+  function templatesToday() { const d = new Date().getDay(); return state.templates.filter(t => t.days.includes(d)); }
+
+  function renderPlan() {
+    const el = $('#plan-list'), T = state.templates, dow = new Date().getDay();
+    if (!T.length) {
+      el.innerHTML = '<p class="hint">Build a workout below, then tap <b>💾 Save as template</b>. Next time you can start it with one tap, with the weights filled in from your progress. Give templates days of the week to turn them into a weekly plan.</p>';
+      return;
+    }
+    const week = WEEK_ORDER.map(d => {
+      const names = T.filter(t => t.days.includes(d)).map(t => t.name);
+      return names.length ? `<span class="${d === dow ? 'today' : ''}"><b>${DAY_NAMES[d]}</b> ${esc(names.join(' + '))}</span>` : '';
+    }).filter(Boolean);
+    const sorted = [...T].sort((a, b) => b.days.includes(dow) - a.days.includes(dow));
+    el.innerHTML = (week.length ? `<div class="week-plan">${week.join('')}</div>` : '<p class="hint">Tap the days under a template to plan your week.</p>') +
+      sorted.map(t => {
+        const today = t.days.includes(dow);
+        const sum = t.exercises.map(e => (e.type === 'cardio' ? e.name : `${e.name} ×${e.sets}`)).join(' · ');
+        return `<div class="tpl ${today ? 'is-today' : ''}" data-tpl="${t.id}">
+          <div class="tpl-top">
+            <div class="tpl-main"><div class="tpl-name">${today ? '<span class="badge">Today</span>' : ''}${esc(t.name)}</div><div class="tpl-ex flat">${esc(sum)}</div></div>
+            <div class="tpl-actions">
+              <button type="button" class="btn small ${today ? 'primary' : ''}" data-start-template="${t.id}">Start</button>
+              <button type="button" class="btn small" data-rename-template aria-label="Rename ${esc(t.name)}">✎</button>
+              <button type="button" class="btn small danger" data-del-template aria-label="Delete ${esc(t.name)}">✕</button>
+            </div>
+          </div>
+          <div class="tpl-days" role="group" aria-label="Days for ${esc(t.name)}">${WEEK_ORDER.map(d => `<button type="button" class="tday ${t.days.includes(d) ? 'on' : ''}" data-tday="${d}" aria-pressed="${t.days.includes(d)}" aria-label="${DAY_NAMES[d]}">${DAY_NAMES[d].slice(0, 2)}</button>`).join('')}</div>
+        </div>`;
+      }).join('');
+  }
+
+  // A template becomes a draft: strength sets use the progression suggestion when there is one.
+  function draftFromTemplate(t) {
+    let suggested = 0;
+    const draft = t.exercises.map(e => {
+      if (e.type === 'cardio') {
+        const h = exerciseHistory(e.name, 'cardio');
+        const min = e.min || (h.length ? h[h.length - 1].ex.min : 0);
+        return { type: 'cardio', name: e.name, min: min ? String(Math.round(min * 10) / 10) : '', dist: '', kcal: '' };
+      }
+      const sg = suggestion(e.name), n = e.sets || 3;
+      if (sg) suggested++;
+      const sets = Array.from({ length: n }, (_, i) => (sg
+        ? { reps: String(sg.reps[Math.min(i, sg.reps.length - 1)]), w: sg.w ? String(sg.w) : '' }
+        : blankSet()));
+      return { type: 'strength', name: e.name, sets };
+    });
+    return { draft, suggested };
+  }
+
+  function startTemplate(t) {
+    if (!$('#view-workout').classList.contains('active')) go('workout');
+    if (!draftIsEmpty() && !confirm(`Replace the exercises you've entered with "${t.name}"?`)) return;
+    const keepDate = wkf.date.value;
+    ui.editWorkout = null;
+    wkf.reset();
+    wkf.date.value = dateOr(keepDate);
+    wkf.wname.value = t.name;
+    $('#workout-form-title').textContent = `Log workout · ${t.name}`;
+    $('[data-cancel]', wkf).classList.remove('hidden');
+    const { draft, suggested } = draftFromTemplate(t);
+    ui.draft = draft;
+    renderDraft();
+    wkf.scrollIntoView({ behavior: 'smooth' });
+    toast(suggested ? 'Weights filled in from your progress. Adjust as you go' : `${t.name} is ready to log`);
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-start-template]');
+    if (!b) return;
+    const t = state.templates.find(x => x.id === b.dataset.startTemplate);
+    if (t) startTemplate(t);
+  });
+
+  $('#plan-list').addEventListener('click', e => {
+    const b = e.target.closest('button'), row = e.target.closest('[data-tpl]');
+    if (!b || !row) return;
+    const t = state.templates.find(x => x.id === row.dataset.tpl);
+    if (!t) return;
+    if (b.dataset.tday) {
+      const d = +b.dataset.tday;
+      t.days = t.days.includes(d) ? t.days.filter(x => x !== d) : [...t.days, d].sort();
+    } else if ('renameTemplate' in b.dataset) {
+      const name = (prompt('Rename template', t.name) || '').trim().slice(0, 40);
+      if (!name) return;
+      t.name = name;
+    } else if ('delTemplate' in b.dataset) {
+      if (!confirm(`Delete the template "${t.name}"? Workouts you logged with it are kept.`)) return;
+      state.templates = state.templates.filter(x => x !== t);
+    } else return;
+    save();
+    renderAll();
+  });
+
+  $('#save-template').addEventListener('click', () => {
+    const exercises = ui.draft.filter(e => e.name.trim()).map(e => (e.type === 'cardio'
+      ? { type: 'cardio', name: e.name.trim().slice(0, 60), min: parseFloat(e.min) > 0 ? parseFloat(e.min) : 0 }
+      : { type: 'strength', name: e.name.trim().slice(0, 60), sets: Math.min(20, Math.max(1, e.sets.length)) }));
+    if (!exercises.length) { toast('Add at least one exercise with a name first'); return; }
+    const name = (prompt('Name this template, e.g. Push day or Legs', wkf.wname.value.trim()) || '').trim().slice(0, 40);
+    if (!name) return;
+    const same = state.templates.find(t => t.name.toLowerCase() === name.toLowerCase());
+    if (same) {
+      if (!confirm(`Replace the exercises in your template "${same.name}"? Its days stay the same.`)) return;
+      Object.assign(same, { name, exercises });
+    } else {
+      state.templates.push({ id: uid(), name, days: [], exercises });
+    }
+    save();
+    renderAll();
+    toast(same ? `Template "${name}" updated` : `Saved "${name}". Tap its days to plan your week`);
+    $('#plan-card').scrollIntoView({ behavior: 'smooth' });
+  });
+
+  // ---------- Sync between devices ----------
+  // Each synced profile has a private 20-character code. The code is turned into two things:
+  // an ID for the server to file the data under, and an encryption key that never leaves
+  // the device. The data is encrypted (AES-GCM) before upload, so the server can't read it.
+  const SYNC_API = 'api/sync/';
+  const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // no 0/O or 1/I to mix up
+  const cleanCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const fmtCode = c => c.match(/.{1,5}/g).join('-');
+  const newCode = () => [...crypto.getRandomValues(new Uint8Array(20))].map(x => CODE_CHARS[x & 31]).join('');
+  const te = new TextEncoder(), td = new TextDecoder();
+  const toB64 = buf => {
+    const a = new Uint8Array(buf);
+    let s = '';
+    for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const keyCache = new Map();
+  async function syncKeys(code) {
+    if (keyCache.has(code)) return keyCache.get(code);
+    const base = await crypto.subtle.importKey('raw', te.encode(code), 'HKDF', false, ['deriveBits', 'deriveKey']);
+    const salt = te.encode('fittrack-sync-v1');
+    const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info: te.encode('space-id') }, base, 256);
+    const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: te.encode('encryption-key') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const k = { id: [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join(''), key };
+    keyCache.set(code, k);
+    return k;
+  }
+  async function seal(key, obj) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(JSON.stringify(obj)));
+    return { iv: toB64(iv), ct: toB64(ct) };
+  }
+  async function unseal(key, j) {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(j.iv) }, key, fromB64(j.ct));
+    return JSON.parse(td.decode(pt));
+  }
+  async function fetchSpace(id) {
+    const r = await fetch(SYNC_API + id, { cache: 'no-store' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`Server error ${r.status}`);
+    return r.json();
+  }
+
+  const cleanProfile = pr => ({
+    name: cleanName(pr && pr.name) || 'Me',
+    avatar: pr && AVATARS.includes(pr.avatar) ? pr.avatar : AVATARS[0],
+  });
+  const payloadOf = p => ({ v: 1, profile: { name: p.name, avatar: p.avatar }, data: p.id === profiles.active ? state : load(p.id) });
+  const canon = x => JSON.stringify({ profile: cleanProfile(x.profile), data: normalize(x.data) });
+
+  // Merge two copies of a profile. Per entry the most recent change wins, and deletions
+  // win over older edits. Settings and name/avatar go to whichever changed last.
+  function mergePayload(L, R) {
+    const a = L.data, b = R.data, ca = a.clock, cb = b.clock;
+    const del = { ...cb.del };
+    for (const [k, v] of Object.entries(ca.del)) del[k] = Math.max(del[k] || 0, v);
+    const e = {};
+    const out = { clock: { e, del, s: Math.max(ca.s, cb.s), p: Math.max(ca.p, cb.p) } };
+    for (const k of COLLS) {
+      const map = new Map();
+      for (const x of b[k]) map.set(x.id, { x, t: cb.e[x.id] || 0 });
+      for (const x of a[k]) {
+        const t = ca.e[x.id] || 0, o = map.get(x.id);
+        if (!o || t >= o.t) map.set(x.id, { x, t });
+      }
+      let list = [];
+      for (const [id, { x, t }] of map) {
+        if ((del[id] || 0) > t) continue;
+        if (t) e[id] = t;
+        if (del[id]) delete del[id]; // edited again after it was deleted elsewhere
+        list.push(x);
+      }
+      if (k === 'weights') { // keep one weigh-in per day
+        const byDate = new Map();
+        for (const w of list) {
+          const o = byDate.get(w.date);
+          if (!o || (e[w.id] || 0) > (e[o.id] || 0) || ((e[w.id] || 0) === (e[o.id] || 0) && w.id > o.id)) byDate.set(w.date, w);
+        }
+        list = [...byDate.values()];
+      }
+      out[k] = k === 'templates' ? list.sort((x, y) => x.id.localeCompare(y.id)) : sortByDate(list.sort((x, y) => x.id.localeCompare(y.id)));
+    }
+    out.settings = ca.s >= cb.s ? a.settings : b.settings;
+    return { v: 1, profile: ca.p >= cb.p ? L.profile : R.profile, data: out };
+  }
+
+  // Put merged data into a profile, keeping anything changed on this device while syncing.
+  function applyPayload(p, payload) {
+    if (p.id !== profiles.active) {
+      const prof = cleanProfile(payload.profile);
+      p.name = prof.name; p.avatar = prof.avatar;
+      try { localStorage.setItem(dataKey(p.id), JSON.stringify(normalize(payload.data))); } catch (e) { /* ignore */ }
+      saveIndex();
+      return payload;
+    }
+    const latest = mergePayload(payloadOf(p), payload);
+    const nd = normalize(latest.data), prof = cleanProfile(latest.profile);
+    const profChanged = p.name !== prof.name || p.avatar !== prof.avatar;
+    const settingsChanged = JSON.stringify(nd.settings) !== JSON.stringify(state.settings);
+    if (profChanged || JSON.stringify(nd) !== JSON.stringify(normalize(state))) {
+      p.name = prof.name; p.avatar = prof.avatar;
+      state = nd;
+      persist();
+      saveIndex();
+      snap = snapshot();
+      renderAll();
+      renderProfiles();
+      if (settingsChanged || profChanged) { renderSettings(); renderMeasureFields(); renderDraft(); }
+    }
+    return { v: 1, profile: prof, data: nd };
+  }
+
+  let syncBusy = null, syncQueued = false, syncTimer = null, syncMsg = { text: '', err: false };
+  function scheduleSync(delay = 2000) {
+    const p = activeProfile();
+    if (!p || !p.sync) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncNow, delay);
+  }
+  function setSyncMsg(text, err = false) {
+    syncMsg = { text, err };
+    const el = $('#sync-status');
+    if (el) { el.textContent = text; el.classList.toggle('err', err); }
+  }
+  function syncNow() {
+    const p = activeProfile();
+    if (!p || !p.sync) return Promise.resolve(false);
+    if (syncBusy) { syncQueued = true; return syncBusy; }
+    syncBusy = (async () => {
+      setSyncMsg('Syncing…');
+      try {
+        if (!window.crypto || !crypto.subtle) throw new Error('insecure');
+        const { id, key } = await syncKeys(p.sync.code);
+        for (let tries = 0; ; tries++) {
+          if (tries > 4) throw new Error('busy');
+          const remote = await fetchSpace(id);
+          let rev = 0, merged = payloadOf(p);
+          if (remote) {
+            rev = remote.rev;
+            const r = await unseal(key, remote);
+            const rp = { profile: cleanProfile(r.profile), data: normalize(r.data) };
+            merged = applyPayload(p, mergePayload(merged, rp));
+            if (canon(merged) === canon(rp)) { p.sync.rev = rev; break; } // nothing new to upload
+          }
+          const res = await fetch(SYNC_API + id, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ base: rev, ...(await seal(key, merged)) }),
+          });
+          if (res.status === 409) continue; // another device synced in between: merge again
+          if (!res.ok) throw new Error(`Server error ${res.status}`);
+          p.sync.rev = (await res.json()).rev;
+          break;
+        }
+        p.sync.at = Date.now();
+        saveIndex();
+        setSyncMsg(`Last synced ${new Date(p.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
+        return true;
+      } catch (e) {
+        console.warn('Sync failed', e);
+        setSyncMsg(navigator.onLine === false ? 'Offline. Changes will sync when you\'re back online.' : 'Couldn\'t sync just now. It will try again.', true);
+        return false;
+      } finally {
+        syncBusy = null;
+        if (syncQueued) { syncQueued = false; scheduleSync(300); }
+      }
+    })();
+    return syncBusy;
+  }
+  window.addEventListener('online', () => scheduleSync(300));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(300); });
+  setInterval(() => { if (!document.hidden) scheduleSync(0); }, 60 * 1000);
+
+  async function joinSync(raw) {
+    const code = cleanCode(raw);
+    if (!/^[A-Z2-9]{20}$/.test(code)) { toast('That code doesn\'t look right. It has 20 letters and numbers'); return; }
+    if (!window.crypto || !crypto.subtle) { toast('Sync needs a secure (https) connection'); return; }
+    const existing = profiles.list.find(p => p.sync && p.sync.code === code);
+    if (existing) { if (existing.id !== profiles.active) switchProfile(existing.id); renderSync(); toast(`Already synced as ${existing.name}`); return; }
+    const btn = $('#sync-join');
+    if (btn) { btn.disabled = true; btn.textContent = 'Joining…'; }
+    try {
+      const { id, key } = await syncKeys(code);
+      const remote = await fetchSpace(id);
+      if (!remote) { toast('Nothing found for that code. Check it, and that sync is on on your other device'); return; }
+      let payload;
+      try { payload = await unseal(key, remote); } catch (e) { toast('That code didn\'t work. Check it and try again'); return; }
+      const data = normalize(payload.data), prof = cleanProfile(payload.profile);
+      const cur = activeProfile();
+      const curEmpty = !cur.sync && COLLS.every(k => !state[k].length);
+      const sync = { code, rev: remote.rev, at: Date.now() };
+      if (curEmpty) {
+        // a fresh device: use the synced profile in place of the empty one
+        Object.assign(cur, prof, { sync });
+        state = data;
+        persist();
+        saveIndex();
+        afterDataChange();
+      } else {
+        createProfile(prof.name, prof.avatar, data);
+        activeProfile().sync = sync;
+        saveIndex();
+      }
+      renderSync();
+      setSyncMsg('Last synced just now');
+      toast(`Synced! ${prof.name}'s data is on this device`);
+    } catch (e) {
+      toast('Couldn\'t reach the server. Check your connection and try again');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Join'; }
+    }
+  }
+
+  const syncLink = code => `${location.origin}${location.pathname}#sync=${fmtCode(code)}`;
+  let showCode = false;
+  function renderSync() {
+    const el = $('#sync-card'), p = activeProfile();
+    if (!el) return;
+    const join = `<div class="field-label mt">${p.sync ? 'Add another synced profile to this device' : 'Already syncing on another device? Enter its code'}</div>
+      <div class="row"><input id="sync-join-code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40"><button type="button" class="btn" id="sync-join">Join</button></div>`;
+    if (!p.sync) {
+      el.innerHTML = `<h3>Sync between devices</h3>
+        <p class="hint">Use <b>${esc(p.name)}</b> on your phone and computer, and keep a copy safe if you lose your phone. Your data is encrypted on this device with a private sync code before it's uploaded, so the server can't read it.</p>
+        <div class="row"><button type="button" class="btn primary" id="sync-on">Turn on sync for ${esc(p.name)}</button></div>
+        ${join}`;
+      return;
+    }
+    const code = fmtCode(p.sync.code);
+    const status = syncMsg.text || (p.sync.at ? `Last synced ${new Date(p.sync.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : '');
+    el.innerHTML = `<div class="card-head"><h3>Sync between devices</h3><span class="sync-on-badge">On</span></div>
+      <p class="hint"><b>${esc(p.name)}</b> syncs automatically. <span id="sync-status" class="${syncMsg.err ? 'err' : ''}">${esc(status)}</span></p>
+      <div class="field-label">Sync code</div>
+      <div class="sync-code"><code id="sync-code-text">${showCode ? code : '•••••-•••••-•••••-•••••'}</code>
+        <button type="button" class="btn small" id="sync-show">${showCode ? 'Hide' : 'Show'}</button>
+        <button type="button" class="btn small" id="sync-copy">Copy</button>
+        <button type="button" class="btn small" id="sync-share">Share link</button></div>
+      <p class="hint">On your other device, open FitTrack, go to <b>Settings → Sync</b> and enter this code, or open the link. <b>Keep the code private:</b> anyone who has it can see and change this profile.</p>
+      <div class="row wrap"><button type="button" class="btn small" id="sync-now">Sync now</button><button type="button" class="btn small" id="sync-off">Turn off on this device</button><button type="button" class="btn small danger" id="sync-delete">Delete from server</button></div>
+      ${join}`;
+  }
+
+  async function copyText(text, what) {
+    try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch (e) { prompt(`Copy the ${what.toLowerCase()}:`, text); }
+  }
+  $('#sync-card').addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const p = activeProfile();
+    switch (b.id) {
+      case 'sync-on':
+        if (!window.crypto || !crypto.subtle) { toast('Sync needs a secure (https) connection'); return; }
+        p.sync = { code: newCode(), rev: 0, at: 0 };
+        saveIndex();
+        showCode = true;
+        renderSync();
+        toast((await syncNow()) ? 'Sync is on. Enter the code on your other device' : 'Sync is on, but the first upload didn\'t work. It will try again');
+        renderSync();
+        break;
+      case 'sync-show': showCode = !showCode; renderSync(); break;
+      case 'sync-copy': copyText(fmtCode(p.sync.code), 'Sync code'); break;
+      case 'sync-share':
+        if (navigator.share) { try { await navigator.share({ title: 'FitTrack sync link', text: `Open this to sync ${p.name}'s FitTrack data`, url: syncLink(p.sync.code) }); } catch (err) { /* cancelled */ } }
+        else copyText(syncLink(p.sync.code), 'Link');
+        break;
+      case 'sync-now': await syncNow(); renderSync(); break;
+      case 'sync-off':
+        if (!confirm(`Turn off sync for ${p.name} on this device? The data stays here, and other devices keep their copies.`)) return;
+        delete p.sync; saveIndex(); syncMsg = { text: '', err: false }; renderSync(); toast('Sync turned off on this device');
+        break;
+      case 'sync-delete': {
+        if (!confirm(`Delete ${p.name}'s synced copy from the server and turn off sync here? Data on your devices is kept. Turn sync off on your other devices too, or they will upload it again.`)) return;
+        try {
+          const { id } = await syncKeys(p.sync.code);
+          const r = await fetch(SYNC_API + id, { method: 'DELETE' });
+          if (!r.ok) throw new Error();
+        } catch (err) { toast('Couldn\'t reach the server. Try again when online'); return; }
+        delete p.sync; saveIndex(); syncMsg = { text: '', err: false }; renderSync(); toast('Deleted from the server');
+        break;
+      }
+      case 'sync-join': joinSync($('#sync-join-code').value); break;
+      default:
+    }
+  });
+  $('#sync-card').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'sync-join-code') { e.preventDefault(); joinSync(e.target.value); }
+  });
+
+  // A shared link looks like …/#sync=ABCDE-…: offer to join it.
+  function handleSyncLink() {
+    const m = location.hash.match(/^#sync=([A-Za-z0-9-]{20,40})$/);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search + '#settings');
+    go('settings');
+    const code = cleanCode(m[1]);
+    const input = $('#sync-join-code');
+    if (input) input.value = fmtCode(code);
+    setTimeout(() => { if (confirm('Add the synced FitTrack profile from this link to this device?')) joinSync(code); }, 200);
+  }
+
   // ---------- Backup / export ----------
   function download(name, text, type) {
     const blob = new Blob([text], { type });
@@ -1687,6 +2158,9 @@
   // ---------- Profile switching ----------
   // Re-render everything after the current profile's data was replaced.
   function afterDataChange() {
+    snap = snapshot();
+    syncMsg = { text: '', err: false };
+    scheduleSync(500);
     ui.editWeight = ui.editMeasure = null;
     ui.exercise = null;
     ui.site = 'waist';
@@ -1820,6 +2294,8 @@
   renderSettings();
   const start = location.hash.slice(1);
   if (['dashboard', 'weight', 'measure', 'workout', 'settings'].includes(start)) go(start);
+  handleSyncLink();
+  scheduleSync(500);
 
   // Ask the browser to keep our storage, and enable offline use where supported.
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
