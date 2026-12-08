@@ -125,6 +125,34 @@
 
   let profiles = loadIndex();
   let state = load(profiles.active);
+  rescueLegacyData();
+
+  // If an outdated copy of the app ran after profiles were set up, it saved to the old
+  // single-user key. Merge anything found there into the current profile, then remove it.
+  function rescueLegacyData() {
+    let legacy;
+    try {
+      const raw = localStorage.getItem(LEGACY_KEY);
+      if (!raw) return;
+      legacy = normalize(JSON.parse(raw));
+    } catch (e) { return; }
+    let added = 0;
+    const byDate = (list, item) => list.some(x => x.date === item.date);
+    for (const w of legacy.weights) if (!byDate(state.weights, w)) { state.weights.push(w); added++; }
+    for (const m of legacy.measurements) {
+      const same = state.measurements.find(x => x.date === m.date);
+      if (!same) { state.measurements.push(m); added++; }
+    }
+    const sig = w => w.date + JSON.stringify(w.exercises);
+    const have = new Set(state.workouts.map(sig));
+    for (const w of legacy.workouts) if (!have.has(sig(w))) { state.workouts.push(w); added++; }
+    sortByDate(state.weights); sortByDate(state.measurements); sortByDate(state.workouts);
+    try {
+      localStorage.setItem(dataKey(profiles.active), JSON.stringify(state));
+      localStorage.removeItem(LEGACY_KEY);
+    } catch (e) { return; }
+    if (added) setTimeout(() => toast(`Recovered ${added} entr${added === 1 ? 'y' : 'ies'} into ${activeProfile().name}`), 300);
+  }
   const ui = { ranges: { dash: 90, weight: 90, measure: 0 }, site: 'waist', editWeight: null, editMeasure: null };
   const activeProfile = () => profiles.list.find(p => p.id === profiles.active);
 
@@ -1217,6 +1245,12 @@
   // Ask the browser to keep our storage, and enable offline use where supported.
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // When an updated version takes over, reload once so page, styles and code all match.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
 })();
