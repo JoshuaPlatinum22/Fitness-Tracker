@@ -235,3 +235,27 @@ td.actions { text-align: right; }
   padding: 1.1rem; width: min(420px, calc(100vw - 2rem));
 }
 .dialog::backdrop { background: rgba(2, 6, 23, .7); }
+
+/* Progression suggestions */
+.ex-suggest:empty { display: none; }
+.suggest {
+  display: flex; align-items: center; gap: .6rem; margin: 0 0 .6rem;
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--muted);
+  border-radius: var(--r); padding: .5rem .6rem; font-size: .88rem;
+}
+.suggest.sg-up { border-left-color: var(--accent); }
+.suggest.sg-up b { color: var(--good); }
+.suggest.sg-down { border-left-color: var(--goal); }
+.suggest.sg-down b { color: var(--goal); }
+.suggest.sg-stay b { color: var(--accent-2); }
+.sg-text { flex: 1; min-width: 0; }
+.sg-why { display: block; color: var(--muted); font-size: .8rem; margin-top: .15rem; }
+.next-box { margin-bottom: .75rem; }
+.next-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .45rem; flex-wrap: wrap; }
+.range-pick { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .85rem; }
+.range-pick select { width: auto; padding: .3rem .5rem; font-size: .85rem; }
+.ready { border-color: var(--accent); }
+.ready-list { list-style: none; margin: 0; padding: 0; }
+.ready-list li { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.ready-list li:first-child { border-top: 0; }
+.ready-list .ready-up { color: var(--good); font-weight: 600; }

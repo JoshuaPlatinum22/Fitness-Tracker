@@ -32,7 +32,7 @@
 
   // ---------- State ----------
   const defaultState = () => ({
-    settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null, sex: '', birth: '' },
+    settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null, sex: '', birth: '', repRanges: {} },
     weights: [],       // { id, date: 'YYYY-MM-DD', kg, note }
     measurements: [],  // { id, date, values: { site: cm | % }, note }
     workouts: [],      // { id, date, name, note, exercises: [{ name, sets: [{ reps, kg }] }] }
@@ -58,6 +58,13 @@
     s.heightCm = +s.heightCm > 0 ? +s.heightCm : null;
     s.goalKg = +s.goalKg > 0 ? +s.goalKg : null;
     if (!['male', 'female'].includes(s.sex)) s.sex = '';
+    const rr = {};
+    if (s.repRanges && typeof s.repRanges === 'object') {
+      for (const [k, v] of Object.entries(s.repRanges)) {
+        if (Array.isArray(v) && v.length === 2 && Number.isInteger(v[0]) && Number.isInteger(v[1]) && v[0] > 0 && v[1] >= v[0] && v[1] <= 100) rr[String(k).slice(0, 60)] = [v[0], v[1]];
+      }
+    }
+    s.repRanges = rr;
     if (!(typeof s.birth === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.birth))) s.birth = '';
     const safeId = id => (typeof id === 'string' && /^[a-z0-9]{1,40}$/i.test(id) ? id : uid());
     const isDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
@@ -747,6 +754,96 @@
     return `Last time (${fmtDate(last.date, { day: 'numeric', month: 'short' })}): ${esc(exSummary(last.ex))}`;
   }
 
+  // ---------- Progression coach (double progression) ----------
+  // Each strength exercise has a rep range. Hit the top of the range on every working set →
+  // go up in weight and start again at the bottom. Otherwise add reps at the same weight.
+  // Below the bottom of the range two sessions running at the same weight → drop ~10%.
+  const REP_RANGES = [[3, 5], [5, 8], [6, 10], [8, 12], [10, 15], [12, 20], [15, 25]];
+  const LOWER = /squat|deadlift|leg press|lunge|hip thrust|step[- ]?up|good morning|\brdl\b|romanian|sled/i;
+  const SMALL = /curl|raise|fly|flye|extension|pushdown|push-down|kickback|face pull|dumbbell|\bdb\b|lateral|rear delt/i;
+
+  function repRange(name, bodyweight) {
+    const r = state.settings.repRanges && state.settings.repRanges[exKey(name)];
+    return r || (bodyweight ? [10, 20] : [8, 12]);
+  }
+
+  // Weight jump in the current display unit
+  function increment(name) {
+    const lb = wU() === 'lb';
+    if (LOWER.test(name)) return lb ? 10 : 5;
+    if (SMALL.test(name)) return lb ? 5 : 2;
+    return lb ? 5 : 2.5;
+  }
+  const roundTo = (v, step) => Math.round(v / step) * step;
+  const fmtNum = v => (Math.round(v * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
+
+  // Returns null (no history) or { kind: 'up' | 'stay' | 'down' | 'bw-up' | 'bw-stay', w (display unit), reps: [..], why }
+  function suggestion(name, excludeWorkoutId) {
+    if (!name || !name.trim()) return null;
+    const hist = exerciseHistory(name, 'strength').filter(h => h.workoutId !== excludeWorkoutId);
+    if (!hist.length) return null;
+    const last = hist[hist.length - 1].ex.sets;
+    const topKg = Math.max(...last.map(s => s.kg));
+    const work = last.filter(s => s.kg === topKg); // working sets = sets at the top weight
+    const n = work.length, bodyweight = topKg === 0;
+    const [lo, hi] = repRange(name, bodyweight);
+    const allTop = work.every(s => s.reps >= hi);
+    const plus1 = work.map(s => Math.min(hi, Math.max(lo, s.reps + 1)));
+
+    if (bodyweight) {
+      return allTop
+        ? { kind: 'bw-up', w: 0, reps: work.map(() => lo), why: `You hit ${hi}+ reps on all ${n} set${n > 1 ? 's' : ''}. Make it harder: add a little weight (belt, vest or a dumbbell) or a tougher variation.` }
+        : { kind: 'bw-stay', w: 0, reps: plus1, why: `Aim for one more rep per set. Once you hit ${hi} on every set, make it harder.` };
+    }
+    const W = toW(topKg), step = wU() === 'lb' ? 1 : 0.5;
+    if (allTop) {
+      const next = roundTo(W + increment(name), step);
+      return { kind: 'up', w: next, reps: work.map(() => lo), why: `You hit ${hi}+ reps on all ${n} set${n > 1 ? 's' : ''} at ${fmtNum(W)} ${wU()} last time.` };
+    }
+    // struggling: below the range at this same weight two sessions in a row
+    const prev = hist.length > 1 ? hist[hist.length - 2].ex.sets : null;
+    const under = sets => sets && sets.some(s => s.kg === topKg) && Math.min(...sets.filter(s => s.kg === topKg).map(s => s.reps)) < lo;
+    if (under(last) && under(prev)) {
+      const down = roundTo(W * 0.9, wU() === 'lb' ? 5 : 2.5);
+      if (down > 0 && down < W) return { kind: 'down', w: down, reps: work.map(() => lo), why: `You've been under ${lo} reps at ${fmtNum(W)} ${wU()} two sessions running. Dropping about 10% and building back up usually works better than grinding.` };
+    }
+    return { kind: 'stay', w: W, reps: plus1, why: `Go up once you hit ${hi} reps on every set (range ${lo}–${hi}).` };
+  }
+
+  function suggestionText(sg) {
+    const reps = sg.reps.every(r => r === sg.reps[0]) ? `${sg.reps.length} × ${sg.reps[0]}` : sg.reps.join(', ') + ' reps';
+    switch (sg.kind) {
+      case 'up': return `<b>↑ Go up to ${fmtNum(sg.w)} ${wU()}</b> · aim for ${reps}`;
+      case 'down': return `<b>↓ Drop to ${fmtNum(sg.w)} ${wU()}</b> · aim for ${reps}`;
+      case 'stay': return `<b>→ Stay at ${fmtNum(sg.w)} ${wU()}</b> · aim for ${reps}`;
+      case 'bw-up': return `<b>↑ Ready for more</b> · add weight or a harder variation`;
+      default: return `<b>→ Bodyweight</b> · aim for ${reps}`;
+    }
+  }
+
+  function suggestHtml(ex) {
+    if (ex.type !== 'strength') return '';
+    const sg = suggestion(ex.name, ui.editWorkout);
+    if (!sg) return '';
+    return `<div class="suggest sg-${sg.kind.replace("bw-", "")}">
+      <span class="sg-text">${suggestionText(sg)}<span class="sg-why">${esc(sg.why)}</span></span>
+      <button type="button" class="btn small" data-use-suggest title="Fill in these sets">Use</button>
+    </div>`;
+  }
+
+  // Overview: exercises ready to go up
+  function renderReady() {
+    const ready = usedExercises('strength')
+      .map(e => ({ e, sg: suggestion(e.name) }))
+      .filter(x => x.sg && (x.sg.kind === 'up' || x.sg.kind === 'bw-up'));
+    const el = $('#dash-ready');
+    if (!ready.length) { el.innerHTML = ''; el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.innerHTML = `<h3>Ready to go up 💪</h3>
+      <ul class="ready-list">${ready.map(({ e, sg }) => `<li><span>${esc(e.name)}</span><span class="ready-up">${sg.kind === 'up' ? `${fmtNum(sg.w)} ${wU()} × ${sg.reps[0]}` : 'add weight / harder variation'}</span></li>`).join('')}</ul>
+      <p class="hint">You hit the top of your rep range on every set last time. The suggestion appears when you log that exercise.</p>`;
+  }
+
   function renderDatalist() {
     const opts = (used, builtIn) => [...new Map([...used, ...builtIn].map(n => [exKey(n), n])).values()]
       .map(n => `<option value="${esc(n)}">`).join('');
@@ -761,7 +858,8 @@
         <input class="ex-name" list="${list}" data-f="name" maxlength="60" placeholder="${placeholder}" value="${esc(ex.name)}" aria-label="Exercise name">
         <button type="button" class="btn small danger" data-rm-ex aria-label="Remove exercise">✕</button>
       </div>
-      <div class="ex-last">${lastTimeHint(ex)}</div>`;
+      <div class="ex-last">${lastTimeHint(ex)}</div>
+      <div class="ex-suggest">${suggestHtml(ex)}</div>`;
   }
 
   function renderDraft() {
@@ -879,12 +977,28 @@
       unit = weighted ? wU() : 'reps';
       legend = weighted ? `Heaviest weight lifted each session (${wU()})` : 'Most reps in a set each session';
     }
-    $('#ex-stats').innerHTML = `<div class="mgrid">${cells.join('')}</div>`;
+    let next = '';
+    if (ui.exercise.type === 'strength') {
+      const sg = suggestion(ui.exercise.name);
+      const bw = !hist.flatMap(h => h.ex.sets).some(s => s.kg > 0);
+      const [lo, hi] = repRange(ui.exercise.name, bw);
+      const ranges = REP_RANGES.some(([a, b]) => a === lo && b === hi) ? REP_RANGES : [...REP_RANGES, [lo, hi]];
+      next = `<div class="next-box">
+        <div class="next-head"><strong>Next session</strong>
+          <label class="range-pick">Rep range
+            <select id="rep-range">${ranges.map(([a, b]) => `<option value="${a}-${b}" ${a === lo && b === hi ? 'selected' : ''}>${a}–${b}</option>`).join('')}</select>
+          </label>
+        </div>
+        ${sg ? `<div class="suggest sg-${sg.kind.replace("bw-", "")}"><span class="sg-text">${suggestionText(sg)}<span class="sg-why">${esc(sg.why)}</span></span></div>` : ''}
+      </div>`;
+    }
+    $('#ex-stats').innerHTML = `<div class="mgrid">${cells.join('')}</div>${next}`;
     lineChart($('#ex-chart'), [{ points: pts, color: ui.exercise.type === 'cardio' ? '#38bdf8' : '#22c55e', dots: true, width: 2.5 }], { unit });
     $('#ex-legend').textContent = legend;
   }
 
   function renderWorkouts() {
+    renderReady();
     renderDatalist();
     renderWorkoutList();
     renderExerciseProgress();
@@ -899,6 +1013,7 @@
     if (f === 'name') {
       ex.name = e.target.value;
       $('.ex-last', exEl).innerHTML = lastTimeHint(ex);
+      $('.ex-suggest', exEl).innerHTML = suggestHtml(ex);
     } else if (ex.type === 'cardio') {
       ex[f] = e.target.value;
     } else {
@@ -911,7 +1026,13 @@
     const exEl = e.target.closest('[data-ex]');
     if (!b || !exEl) return;
     const i = +exEl.dataset.ex, ex = ui.draft[i];
-    if ('addSet' in b.dataset) {
+    if ('useSuggest' in b.dataset) {
+      const sg = suggestion(ex.name, ui.editWorkout);
+      if (!sg) return;
+      ex.sets = sg.reps.map(r => ({ reps: String(r), w: sg.w ? String(sg.w) : '' }));
+      renderDraft();
+      toast('Sets filled in. Adjust if needed');
+    } else if ('addSet' in b.dataset) {
       // new set copies the previous one, since most sets repeat
       const prev = ex.sets[ex.sets.length - 1];
       ex.sets.push(prev ? { ...prev } : blankSet());
@@ -1015,6 +1136,16 @@
       if (ui.editWorkout === d.delWorkout) resetWorkoutForm();
       save(); renderAll(); toast('Deleted');
     }
+  });
+
+  $('#ex-stats').addEventListener('change', e => {
+    if (e.target.id !== 'rep-range') return;
+    const [lo, hi] = e.target.value.split('-').map(Number);
+    state.settings.repRanges = { ...(state.settings.repRanges || {}), [exKey(ui.exercise.name)]: [lo, hi] };
+    save();
+    renderAll();
+    renderDraft();
+    toast(`Rep range for ${ui.exercise.name}: ${lo}–${hi}`);
   });
 
   $('#ex-select').addEventListener('change', e => {
