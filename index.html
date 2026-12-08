@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="A free, private body measurement and weight tracker. Your data stays on your device.">
+  <meta name="description" content="A free, private tracker for weight, body measurements and workouts, with a profile for everyone. Your data stays on your device.">
   <title>FitTrack</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -13,7 +13,15 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><img src="icon.svg" alt="" width="28" height="28"> FitTrack</div>
+    <div class="topbar-row">
+      <div class="brand"><img src="icon.svg" alt="" width="28" height="28"> FitTrack</div>
+      <div class="profile-wrap">
+        <button id="profile-btn" class="profile-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Switch profile">
+          <span class="avatar" id="pb-avatar"></span><span id="pb-name" class="pb-name"></span><span class="caret">▾</span>
+        </button>
+        <div id="profile-menu" class="profile-menu hidden" role="menu"></div>
+      </div>
+    </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="dashboard" role="tab">Overview</button>
       <button class="tab" data-view="weight" role="tab">Weight</button>
@@ -158,7 +166,18 @@
     <!-- SETTINGS -->
     <section id="view-settings" class="view">
       <form id="settings-form" class="card form" autocomplete="off">
-        <h3>Profile &amp; units</h3>
+        <h3>Profile</h3>
+        <label><span>Name</span><input type="text" name="pname" maxlength="30" required></label>
+        <div class="field-label">Avatar</div>
+        <div class="avatar-pick" id="settings-avatars"></div>
+        <div class="grid2">
+          <label><span>Sex (optional)</span>
+            <select name="sex"><option value="">Prefer not to say</option><option value="female">Female</option><option value="male">Male</option></select>
+          </label>
+          <label><span>Birth date (optional)</span><input type="date" name="birth"></label>
+        </div>
+        <p class="hint">Sex and birth date are only used to estimate your resting calories. With height, they're shown on the Overview.</p>
+        <h3 class="mt">Units &amp; goal</h3>
         <div class="grid2">
           <label>Weight unit
             <select name="weightUnit"><option value="kg">Kilograms (kg)</option><option value="lb">Pounds (lb)</option></select>
@@ -169,21 +188,41 @@
           <label><span>Height (<span class="u-length">cm</span>)</span><input type="number" name="height" step="0.1" min="0" inputmode="decimal" placeholder="for BMI"></label>
           <label><span>Goal weight (<span class="u-weight">kg</span>)</span><input type="number" name="goal" step="0.1" min="0" inputmode="decimal" placeholder="optional"></label>
         </div>
-        <div class="row"><button class="btn primary" type="submit">Save settings</button></div>
+        <div class="row"><button class="btn primary" type="submit">Save profile</button></div>
       </form>
       <div class="card">
-        <h3>Your data</h3>
-        <p class="hint">Everything is stored only in this browser on this device. Download a backup now and then, and use it to move your data to another phone or computer.</p>
+        <div class="card-head"><h3>Profiles</h3><button class="btn small" id="add-profile">+ Add profile</button></div>
+        <p class="hint">Everyone using this device can have their own profile. Each one keeps its own weight, measurements, workouts and settings. Switch profiles from the button at the top.</p>
+        <ul class="entries profile-list" id="profile-list"></ul>
+      </div>
+      <div class="card">
+        <h3>Data for <span id="data-owner"></span></h3>
+        <p class="hint">Everything is stored only in this browser on this device. Download a backup now and then, and use it to move a profile to another phone or computer.</p>
         <div class="row wrap">
           <button class="btn" id="export-json">Download backup (.json)</button>
           <button class="btn" id="export-csv">Export body stats (.csv)</button>
           <button class="btn" id="export-workouts-csv">Export workouts (.csv)</button>
-          <label class="btn file">Restore backup<input type="file" id="import-json" accept=".json,application/json" hidden></label>
-          <button class="btn danger" id="clear-all">Delete all data</button>
+          <label class="btn file">Restore into this profile<input type="file" id="import-json" accept=".json,application/json" hidden></label>
+          <label class="btn file">Import as new profile<input type="file" id="import-new" accept=".json,application/json" hidden></label>
+          <button class="btn danger" id="clear-all">Delete this profile's data</button>
         </div>
       </div>
     </section>
   </main>
+
+  <dialog id="profile-dialog" class="dialog" aria-labelledby="profile-dialog-title">
+    <form id="profile-dialog-form" class="form" autocomplete="off" novalidate>
+      <h3 id="profile-dialog-title">New profile</h3>
+      <label><span>Name</span><input type="text" name="pname" maxlength="30" placeholder="e.g. Sam"></label>
+      <div class="field-label">Avatar</div>
+      <div class="avatar-pick" id="new-avatars"></div>
+      <p class="hint">The new profile starts empty, with its own weight, measurements, workouts and settings.</p>
+      <div class="row">
+        <button class="btn primary" type="submit">Create profile</button>
+        <button class="btn" type="button" data-close-dialog>Cancel</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>

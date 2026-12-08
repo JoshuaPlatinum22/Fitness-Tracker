@@ -4,6 +4,7 @@ A free, private tracker for your weight, body measurements and workouts. It need
 
 ## Features
 
+- **Profiles**: everyone sharing a phone or computer gets their own profile, with a name and avatar. Each profile keeps its own weigh-ins, measurements, workouts, units and goal. Switch profiles from the button at the top. Adding sex and birth date to a profile shows an estimated resting calorie burn.
 - **Weight log**: one entry per day, with optional notes. Charts show your raw weigh-ins plus a 7-day average, so day-to-day swings matter less.
 - **Body measurements**: neck, shoulders, chest, waist, belly, hips, arms, forearm, thighs, calf and body-fat %. Fill in only what you measured.
 - **Workouts**: mix strength and cardio in one session. Strength exercises take sets, reps and weight. Cardio (running, cycling, rowing and more) takes time, plus optional distance and calories, and pace is worked out for you. Exercise names autocomplete, and each exercise shows what you did last time. Leave the weight empty for bodyweight moves. **Repeat** loads a past workout so you only change the numbers.
@@ -11,7 +12,7 @@ A free, private tracker for your weight, body measurements and workouts. It need
 - **Overview**: current weight, total change, change over the last 30 days with a per-week rate, progress toward your goal, BMI and waist-to-height ratio.
 - **Goals**: works for losing or gaining weight. Green always means "towards your goal".
 - **Units**: kg or lb, cm or in. You can switch any time without losing precision, because values are stored in metric.
-- **Backups**: download a `.json` backup and restore it on another device, or export your body stats and workouts as `.csv` files to open in Excel or Google Sheets.
+- **Backups**: download a `.json` backup of a profile. Restore it into a profile, or import it as a new profile on another device, or export your body stats and workouts as `.csv` files to open in Excel or Google Sheets.
 - **Works offline** and can be installed to your phone's home screen (PWA).
 
 ## How to use it

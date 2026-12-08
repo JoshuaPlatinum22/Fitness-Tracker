@@ -5,7 +5,11 @@
 (() => {
   'use strict';
 
-  const STORE_KEY = 'fittrack.v1';
+  // Storage: an index of profiles, plus one data record per profile.
+  const INDEX_KEY = 'fittrack.profiles';
+  const LEGACY_KEY = 'fittrack.v1'; // single-user data from before profiles existed
+  const dataKey = id => `fittrack.p.${id}`;
+  const AVATARS = ['🏋️', '🏃', '🚴', '🧘', '💪', '🔥', '⚡', '🌟', '🦁', '🐻', '🦊', '🐼'];
   const KG_PER_LB = 0.45359237;
   const CM_PER_IN = 2.54;
 
@@ -28,15 +32,15 @@
 
   // ---------- State ----------
   const defaultState = () => ({
-    settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null },
+    settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null, sex: '', birth: '' },
     weights: [],       // { id, date: 'YYYY-MM-DD', kg, note }
     measurements: [],  // { id, date, values: { site: cm | % }, note }
     workouts: [],      // { id, date, name, note, exercises: [{ name, sets: [{ reps, kg }] }] }
   });
 
-  function load() {
+  function load(id) {
     try {
-      const raw = localStorage.getItem(STORE_KEY);
+      const raw = localStorage.getItem(dataKey(id));
       if (!raw) return defaultState();
       return normalize(JSON.parse(raw));
     } catch (e) {
@@ -49,6 +53,12 @@
     const base = defaultState();
     if (!data || typeof data !== 'object') throw new Error('Not a FitTrack backup');
     const s = Object.assign(base.settings, data.settings || {});
+    if (!['kg', 'lb'].includes(s.weightUnit)) s.weightUnit = 'kg';
+    if (!['cm', 'in'].includes(s.lengthUnit)) s.lengthUnit = 'cm';
+    s.heightCm = +s.heightCm > 0 ? +s.heightCm : null;
+    s.goalKg = +s.goalKg > 0 ? +s.goalKg : null;
+    if (!['male', 'female'].includes(s.sex)) s.sex = '';
+    if (!(typeof s.birth === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.birth))) s.birth = '';
     const safeId = id => (typeof id === 'string' && /^[a-z0-9]{1,40}$/i.test(id) ? id : uid());
     const isDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
     const weights = (Array.isArray(data.weights) ? data.weights : [])
@@ -87,12 +97,44 @@
     return { settings: s, weights: sortByDate(weights), measurements: sortByDate(measurements), workouts: sortByDate(workouts) };
   }
 
-  let state = load();
+  // ---------- Profiles index ----------
+  const okId = id => typeof id === 'string' && /^[a-z0-9]{1,40}$/i.test(id);
+  const cleanName = n => String(n || '').trim().slice(0, 30);
+
+  function loadIndex() {
+    try {
+      const idx = JSON.parse(localStorage.getItem(INDEX_KEY));
+      if (idx && Array.isArray(idx.list)) {
+        const list = idx.list.filter(p => p && okId(p.id)).map(p => ({
+          id: p.id, name: cleanName(p.name) || 'Me', avatar: AVATARS.includes(p.avatar) ? p.avatar : AVATARS[0],
+        }));
+        if (list.length) return { active: list.some(p => p.id === idx.active) ? idx.active : list[0].id, list };
+      }
+    } catch (e) { /* fall through to a fresh index */ }
+    // First run, or upgrading from the single-user version: move existing data into a "Me" profile.
+    const id = uid();
+    const idx = { active: id, list: [{ id, name: 'Me', avatar: AVATARS[0] }] };
+    try {
+      const legacy = localStorage.getItem(LEGACY_KEY);
+      if (legacy) localStorage.setItem(dataKey(id), legacy);
+      localStorage.setItem(INDEX_KEY, JSON.stringify(idx));
+      if (legacy) localStorage.removeItem(LEGACY_KEY);
+    } catch (e) { console.error('Could not set up profiles', e); }
+    return idx;
+  }
+
+  let profiles = loadIndex();
+  let state = load(profiles.active);
   const ui = { ranges: { dash: 90, weight: 90, measure: 0 }, site: 'waist', editWeight: null, editMeasure: null };
+  const activeProfile = () => profiles.list.find(p => p.id === profiles.active);
+
+  function saveIndex() {
+    try { localStorage.setItem(INDEX_KEY, JSON.stringify(profiles)); } catch (e) { toast('Could not save profiles'); }
+  }
 
   function save() {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      localStorage.setItem(dataKey(profiles.active), JSON.stringify(state));
     } catch (e) {
       toast('Could not save — storage may be full or blocked');
     }
@@ -108,6 +150,13 @@
   function parseDate(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
   function fmtDate(s, opts = { day: 'numeric', month: 'short', year: 'numeric' }) {
     return parseDate(s).toLocaleDateString(undefined, opts);
+  }
+  function ageOf(birth) {
+    if (!birth) return null;
+    const b = parseDate(birth), now = new Date();
+    let a = now.getFullYear() - b.getFullYear();
+    if (now.getMonth() < b.getMonth() || (now.getMonth() === b.getMonth() && now.getDate() < b.getDate())) a--;
+    return a > 0 && a < 120 ? a : null;
   }
   function daysBetween(a, b) { return Math.round((parseDate(b) - parseDate(a)) / 86400000); }
   function esc(s) {
@@ -261,6 +310,12 @@
         const bmi = last.kg / Math.pow(s.heightCm / 100, 2);
         const cat = bmi < 18.5 ? 'Underweight' : bmi < 25 ? 'Healthy range' : bmi < 30 ? 'Overweight' : 'Obese range';
         cards.push(`<div class="stat"><div class="label">BMI</div><div class="value">${fmt1(bmi)}</div><div class="sub">${cat}</div></div>`);
+        const age = ageOf(s.birth);
+        if (s.sex && age) {
+          // Mifflin–St Jeor resting metabolic rate
+          const bmr = 10 * last.kg + 6.25 * s.heightCm - 5 * age + (s.sex === 'male' ? 5 : -161);
+          cards.push(`<div class="stat"><div class="label">Resting calories</div><div class="value">${Math.round(bmr).toLocaleString()}</div><div class="sub">kcal/day at rest (estimate)</div></div>`);
+        }
       }
     }
     const lastM = state.measurements[state.measurements.length - 1];
@@ -369,7 +424,12 @@
   }
 
   function renderSettings() {
-    const f = $('#settings-form'), s = state.settings;
+    const f = $('#settings-form'), s = state.settings, p = activeProfile();
+    f.pname.value = p.name;
+    $$('input[name=avatar]', f).forEach(r => (r.checked = r.value === p.avatar));
+    f.sex.value = s.sex;
+    f.birth.value = s.birth;
+    f.birth.max = todayStr();
     f.weightUnit.value = s.weightUnit;
     f.lengthUnit.value = s.lengthUnit;
     f.height.value = s.heightCm ? round1(toL(s.heightCm)) : '';
@@ -527,12 +587,20 @@
     const h = parseFloat(sf.height.value), g = parseFloat(sf.goal.value);
     state.settings.heightCm = h > 0 ? fromL(h) : null;
     state.settings.goalKg = g > 0 ? fromW(g) : null;
+    state.settings.sex = sf.sex.value;
+    state.settings.birth = sf.birth.value && sf.birth.value <= todayStr() ? sf.birth.value : '';
+    const p = activeProfile();
+    p.name = cleanName(sf.pname.value) || p.name;
+    const av = $('input[name=avatar]:checked', sf);
+    if (av && AVATARS.includes(av.value)) p.avatar = av.value;
+    saveIndex();
+    renderProfiles();
     save();
     renderMeasureFields();
     renderDraft();
     renderAll();
     renderSettings();
-    toast('Settings saved');
+    toast('Profile saved');
   });
   // Re-label height/goal immediately when units are switched, converting the typed value.
   sf.weightUnit.addEventListener('change', () => {
@@ -930,7 +998,7 @@
         }
       }
     }
-    download(`fittrack-workouts-${todayStr()}.csv`, rows.join('\n'), 'text/csv');
+    download(`fittrack-${fileSlug()}-workouts-${todayStr()}.csv`, rows.join('\n'), 'text/csv');
   });
 
   // ---------- Backup / export ----------
@@ -944,8 +1012,12 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
   }
 
+  const fileSlug = () => (activeProfile().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'profile');
+
   $('#export-json').addEventListener('click', () => {
-    download(`fittrack-backup-${todayStr()}.json`, JSON.stringify({ app: 'FitTrack', version: 1, exported: new Date().toISOString(), ...state }, null, 2), 'application/json');
+    const p = activeProfile();
+    const backup = { app: 'FitTrack', version: 2, exported: new Date().toISOString(), profile: { name: p.name, avatar: p.avatar }, ...state };
+    download(`fittrack-${fileSlug()}-backup-${todayStr()}.json`, JSON.stringify(backup, null, 2), 'application/json');
   });
 
   $('#export-csv').addEventListener('click', () => {
@@ -959,40 +1031,168 @@
       const notes = [w && w.note, m && m.note].filter(Boolean).join(' / ');
       return [d, w ? round1(toW(w.kg)) : '', ...used.map(s => (m && m.values[s.key] != null ? round1(siteToDisplay(s.key, m.values[s.key])) : '')), q(notes)].join(',');
     });
-    download(`fittrack-${todayStr()}.csv`, [header.join(','), ...rows].join('\n'), 'text/csv');
+    download(`fittrack-${fileSlug()}-body-${todayStr()}.csv`, [header.join(','), ...rows].join('\n'), 'text/csv');
   });
 
-  $('#import-json').addEventListener('change', async e => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
+  // Restore a backup into the current profile, or import it as a new profile.
+  async function readBackup(input) {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return null;
     try {
-      const data = normalize(JSON.parse(await file.text()));
-      const n = data.weights.length + data.measurements.length + data.workouts.length;
-      if (!confirm(`Restore ${data.weights.length} weigh-ins, ${data.measurements.length} measurement entries and ${data.workouts.length} workouts? This replaces the data currently in this browser.`)) return;
-      state = data;
-      save();
-      renderMeasureFields();
-      resetWorkoutForm();
-      renderAll();
-      renderSettings();
-      toast(`Restored ${n} entries`);
+      const raw = JSON.parse(await file.text());
+      return { raw, data: normalize(raw) };
     } catch (err) {
       alert('That file could not be read as a FitTrack backup.');
+      return null;
     }
+  }
+  const countText = d => `${d.weights.length} weigh-ins, ${d.measurements.length} measurement entries and ${d.workouts.length} workouts`;
+
+  $('#import-json').addEventListener('change', async e => {
+    const b = await readBackup(e.target);
+    if (!b) return;
+    if (!confirm(`Restore ${countText(b.data)} into the profile "${activeProfile().name}"? This replaces this profile's current data.`)) return;
+    state = b.data;
+    save();
+    afterDataChange();
+    toast('Backup restored');
+  });
+
+  $('#import-new').addEventListener('change', async e => {
+    const b = await readBackup(e.target);
+    if (!b) return;
+    const fromFile = b.raw.profile || {};
+    const name = cleanName(fromFile.name) || 'Imported';
+    if (!confirm(`Add a new profile "${name}" with ${countText(b.data)}?`)) return;
+    createProfile(name, AVATARS.includes(fromFile.avatar) ? fromFile.avatar : AVATARS[0], b.data);
   });
 
   $('#clear-all').addEventListener('click', () => {
-    if (!confirm('Delete ALL your weigh-ins, measurements, workouts and settings from this browser? Download a backup first if you might want them later.')) return;
+    const name = activeProfile().name;
+    if (!confirm(`Delete ALL weigh-ins, measurements, workouts and settings for "${name}"? Other profiles are not affected. Download a backup first if you might want them later.`)) return;
     if (!confirm('Are you sure? This cannot be undone.')) return;
     state = defaultState();
     save();
+    afterDataChange();
+    toast(`${name}'s data deleted`);
+  });
+
+  // ---------- Profile switching ----------
+  // Re-render everything after the current profile's data was replaced.
+  function afterDataChange() {
+    ui.editWeight = ui.editMeasure = null;
+    ui.exercise = null;
+    ui.site = 'waist';
     renderMeasureFields();
+    resetWeightForm();
+    resetMeasureForm();
     resetWorkoutForm();
     renderAll();
     renderSettings();
-    toast('All data deleted');
+    renderProfiles();
+  }
+
+  function switchProfile(id) {
+    if (!profiles.list.some(p => p.id === id)) return;
+    profiles.active = id;
+    saveIndex();
+    state = load(id);
+    afterDataChange();
+    closeProfileMenu();
+    toast(`Switched to ${activeProfile().name}`);
+  }
+
+  function createProfile(name, avatar, data) {
+    const id = uid();
+    profiles.list.push({ id, name, avatar });
+    try {
+      localStorage.setItem(dataKey(id), JSON.stringify(data || defaultState()));
+    } catch (e) {
+      profiles.list.pop();
+      toast('Could not create profile — storage may be full');
+      return;
+    }
+    switchProfile(id);
+  }
+
+  function deleteProfile(id) {
+    const p = profiles.list.find(x => x.id === id);
+    if (!p || profiles.list.length < 2) return;
+    if (!confirm(`Delete the profile "${p.name}" and all of its data? This cannot be undone.`)) return;
+    profiles.list = profiles.list.filter(x => x.id !== id);
+    try { localStorage.removeItem(dataKey(id)); } catch (e) { /* ignore */ }
+    if (profiles.active === id) switchProfile(profiles.list[0].id);
+    else { saveIndex(); renderProfiles(); }
+    toast(`Deleted ${p.name}`);
+  }
+
+  function avatarPicker(selected) {
+    return AVATARS.map(a => `<label class="av"><input type="radio" name="avatar" value="${a}" ${a === selected ? 'checked' : ''}><span>${a}</span></label>`).join('');
+  }
+
+  function renderProfiles() {
+    const p = activeProfile();
+    $('#pb-avatar').textContent = p.avatar;
+    $('#pb-name').textContent = p.name;
+    $('#profile-menu').innerHTML = profiles.list.map(x => `
+      <button class="pm-item ${x.id === p.id ? 'on' : ''}" data-switch-profile="${x.id}" role="menuitem">
+        <span class="avatar">${x.avatar}</span><span class="pm-name">${esc(x.name)}</span>${x.id === p.id ? '<span class="check">✓</span>' : ''}
+      </button>`).join('') + `
+      <div class="pm-sep"></div>
+      <button class="pm-item" data-new-profile role="menuitem"><span class="avatar">＋</span>Add profile</button>
+      <button class="pm-item" data-goto="settings" role="menuitem"><span class="avatar">✎</span>Edit profile</button>`;
+    $('#profile-list').innerHTML = profiles.list.map(x => `
+      <li>
+        <span class="avatar">${x.avatar}</span>
+        <span class="pm-name">${esc(x.name)}${x.id === p.id ? ' <small class="flat">(current)</small>' : ''}</span>
+        <span class="actions">
+          ${x.id === p.id ? '' : `<button class="btn small" data-switch-profile="${x.id}">Switch</button>`}
+          <button class="btn small danger" data-del-profile="${x.id}" ${profiles.list.length < 2 ? 'disabled title="You need at least one profile"' : ''} aria-label="Delete profile">✕</button>
+        </span>
+      </li>`).join('');
+    $('#data-owner').textContent = p.name;
+    if (!$('#settings-avatars').children.length) $('#settings-avatars').innerHTML = avatarPicker(p.avatar);
+  }
+
+  // Header menu
+  const pbtn = $('#profile-btn'), pmenu = $('#profile-menu');
+  function closeProfileMenu() { pmenu.classList.add('hidden'); pbtn.setAttribute('aria-expanded', 'false'); }
+  pbtn.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = pmenu.classList.toggle('hidden') === false;
+    pbtn.setAttribute('aria-expanded', String(open));
   });
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#profile-menu') && !e.target.closest('#profile-btn')) closeProfileMenu();
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.switchProfile) switchProfile(b.dataset.switchProfile);
+    else if (b.dataset.delProfile) deleteProfile(b.dataset.delProfile);
+    else if ('newProfile' in b.dataset) { closeProfileMenu(); openNewProfile(); }
+    else if (b.dataset.goto) closeProfileMenu();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeProfileMenu(); });
+
+  // New-profile dialog
+  const dlg = $('#profile-dialog'), dlgForm = $('#profile-dialog-form');
+  function openNewProfile() {
+    dlgForm.reset();
+    $('#new-avatars').innerHTML = avatarPicker(AVATARS[profiles.list.length % AVATARS.length]);
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    dlgForm.pname.focus();
+  }
+  function closeDialog() { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  dlgForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const name = cleanName(dlgForm.pname.value);
+    if (!name) { dlgForm.pname.focus(); return; }
+    const av = $('input[name=avatar]:checked', dlgForm);
+    closeDialog();
+    createProfile(name, av ? av.value : AVATARS[0]);
+  });
+  $('[data-close-dialog]', dlg).addEventListener('click', closeDialog);
+  $('#add-profile').addEventListener('click', openNewProfile);
 
   // Charts are drawn at real pixel size, so redraw when the width changes.
   let lastWidth = window.innerWidth;
@@ -1009,6 +1209,8 @@
   resetMeasureForm();
   resetWorkoutForm();
   renderAll();
+  renderProfiles();
+  renderSettings();
   const start = location.hash.slice(1);
   if (['dashboard', 'weight', 'measure', 'workout', 'settings'].includes(start)) go(start);
 
