@@ -122,14 +122,18 @@
           <label><span>Workout name (optional)</span><input type="text" name="wname" maxlength="60" placeholder="e.g. Push day, Legs"></label>
         </div>
         <div id="ex-list"></div>
-        <p class="hint">Leave weight empty for bodyweight exercises (push-ups, pull-ups…). Empty sets are skipped.</p>
-        <button type="button" class="btn" id="add-ex">+ Add exercise</button>
+        <p class="hint">Strength: leave weight empty for bodyweight moves (push-ups, pull-ups…); empty sets are skipped. Cardio: time is required, distance and calories are optional.</p>
+        <div class="row wrap">
+          <button type="button" class="btn" id="add-ex">+ Strength exercise</button>
+          <button type="button" class="btn" id="add-cardio">+ Cardio</button>
+        </div>
         <label class="mt"><span>Note (optional)</span><input type="text" name="note" maxlength="140" placeholder="e.g. felt strong, short on time"></label>
         <div class="row">
           <button class="btn primary" type="submit">Save workout</button>
           <button class="btn hidden" type="button" data-cancel>Cancel</button>
         </div>
         <datalist id="ex-names"></datalist>
+        <datalist id="cardio-names"></datalist>
       </form>
       <div class="card">
         <div class="card-head">

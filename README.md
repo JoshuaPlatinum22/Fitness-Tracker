@@ -6,8 +6,8 @@ A free, private tracker for your weight, body measurements and workouts. It need
 
 - **Weight log**: one entry per day, with optional notes. Charts show your raw weigh-ins plus a 7-day average, so day-to-day swings matter less.
 - **Body measurements**: neck, shoulders, chest, waist, belly, hips, arms, forearm, thighs, calf and body-fat %. Fill in only what you measured.
-- **Workouts**: log exercises with sets, reps and weight. Exercise names autocomplete, and each exercise shows what you did last time. Leave the weight empty for bodyweight moves. **Repeat** loads a past workout so you only change the numbers.
-- **Exercise progress**: a chart of the heaviest weight per session, or the most reps for bodyweight moves, plus personal bests and an estimated one-rep max.
+- **Workouts**: mix strength and cardio in one session. Strength exercises take sets, reps and weight. Cardio (running, cycling, rowing and more) takes time, plus optional distance and calories, and pace is worked out for you. Exercise names autocomplete, and each exercise shows what you did last time. Leave the weight empty for bodyweight moves. **Repeat** loads a past workout so you only change the numbers.
+- **Exercise progress**: strength exercises chart the heaviest weight per session (or most reps for bodyweight moves) and show personal bests and an estimated one-rep max. Cardio charts distance or time per session and shows totals, your longest session and your best pace.
 - **Overview**: current weight, total change, change over the last 30 days with a per-week rate, progress toward your goal, BMI and waist-to-height ratio.
 - **Goals**: works for losing or gaining weight. Green always means "towards your goal".
 - **Units**: kg or lb, cm or in. You can switch any time without losing precision, because values are stored in metric.

@@ -157,7 +157,14 @@ td.actions { text-align: right; }
 .toast.show { transform: translateX(-50%) translateY(0); }
 
 /* Workouts */
-.ex { background: var(--panel-2); border-radius: 12px; padding: .75rem; margin-bottom: .75rem; }
+.ex { background: var(--panel-2); border-radius: 12px; padding: .75rem; margin-bottom: .75rem; border-left: 3px solid var(--accent); }
+.ex.cardio { border-left-color: var(--accent-2); }
+.ex-tag { display: block; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); margin-bottom: .4rem; }
+.ex.cardio .ex-tag { color: var(--accent-2); }
+.cardio-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.cardio-row label { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; color: var(--muted); margin: 0; }
+.cardio-row input { background: var(--panel); text-align: center; padding: .5rem .4rem; }
+.dot-cardio { display: inline-block; width: 8px; height: 8px; border-radius: 99px; background: var(--accent-2); margin-right: .4rem; vertical-align: middle; }
 .ex-head { display: flex; gap: .5rem; align-items: center; }
 .ex-num { background: var(--line); color: var(--text); font-weight: 700; font-size: .85rem; width: 1.7rem; height: 1.7rem; border-radius: 99px; display: grid; place-items: center; flex-shrink: 0; }
 .ex-name { flex: 1; font-weight: 600; background: var(--panel); }
