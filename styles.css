@@ -341,3 +341,12 @@ body.resting .toast { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 .sync-code code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1rem; letter-spacing: .04em; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: .35rem .55rem; }
 #sync-status.err { color: var(--bad); }
 #sync-card .row input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-transform: uppercase; }
+
+/* Accounts */
+.acct-seg { margin-top: .25rem; }
+.form-error { color: var(--bad); font-size: .9rem; margin: .25rem 0 .6rem; }
+.form-info { color: var(--good); font-size: .9rem; margin: .25rem 0 .6rem; }
+.linkish { background: none; border: 0; color: var(--accent-2); font: inherit; font-size: .9rem; cursor: pointer; padding: .3rem .2rem; text-decoration: underline; }
+.acct-more { margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .6rem; }
+.acct-more summary { cursor: pointer; color: var(--muted); font-weight: 600; font-size: .9rem; }
+.acct-more .form { margin-bottom: .25rem; }

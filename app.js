@@ -152,6 +152,10 @@
           if (p.sync && typeof p.sync.code === 'string' && /^[A-Z2-9]{20}$/.test(p.sync.code)) {
             out.sync = { code: p.sync.code, rev: Number.isInteger(p.sync.rev) ? p.sync.rev : 0, at: +p.sync.at || 0 };
           }
+          if (p.account && typeof p.account.email === 'string' && p.account.email.length <= 254) {
+            const t = p.account.token;
+            out.account = { email: p.account.email, token: typeof t === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(t) ? t : null, rev: Number.isInteger(p.account.rev) ? p.account.rev : 0, at: +p.account.at || 0 };
+          }
           return out;
         });
         if (list.length) return { active: list.some(p => p.id === idx.active) ? idx.active : list[0].id, list };
@@ -1830,8 +1834,9 @@
   const payloadOf = p => ({ v: 1, profile: { name: p.name, avatar: p.avatar }, data: p.id === profiles.active ? state : load(p.id) });
   const canon = x => JSON.stringify({ profile: cleanProfile(x.profile), data: normalize(x.data) });
 
-  // Merge two copies of a profile. Per entry the most recent change wins, and deletions
-  // win over older edits. Settings and name/avatar go to whichever changed last.
+  // Merge two copies of a profile (L = this device, R = the server's copy). Per entry the most
+  // recent change wins, and deletions win over older edits. Settings and name/avatar go to
+  // whichever changed last. On a tie the server's copy wins, so every device ends up the same.
   function mergePayload(L, R) {
     const a = L.data, b = R.data, ca = a.clock, cb = b.clock;
     const del = { ...cb.del };
@@ -1843,7 +1848,7 @@
       for (const x of b[k]) map.set(x.id, { x, t: cb.e[x.id] || 0 });
       for (const x of a[k]) {
         const t = ca.e[x.id] || 0, o = map.get(x.id);
-        if (!o || t >= o.t) map.set(x.id, { x, t });
+        if (!o || t > o.t) map.set(x.id, { x, t });
       }
       let list = [];
       for (const [id, { x, t }] of map) {
@@ -1862,8 +1867,8 @@
       }
       out[k] = k === 'templates' ? list.sort((x, y) => x.id.localeCompare(y.id)) : sortByDate(list.sort((x, y) => x.id.localeCompare(y.id)));
     }
-    out.settings = ca.s >= cb.s ? a.settings : b.settings;
-    return { v: 1, profile: ca.p >= cb.p ? L.profile : R.profile, data: out };
+    out.settings = ca.s > cb.s ? a.settings : b.settings;
+    return { v: 1, profile: ca.p > cb.p ? L.profile : R.profile, data: out };
   }
 
   // Put merged data into a profile, keeping anything changed on this device while syncing.
@@ -1893,9 +1898,10 @@
   }
 
   let syncBusy = null, syncQueued = false, syncTimer = null, syncMsg = { text: '', err: false };
+  // A profile syncs through its account when signed in, otherwise through a sync code (older method).
+  const linkOf = p => (p && p.account && p.account.token ? p.account : p && p.sync ? p.sync : null);
   function scheduleSync(delay = 2000) {
-    const p = activeProfile();
-    if (!p || !p.sync) return;
+    if (!linkOf(activeProfile())) return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(syncNow, delay);
   }
@@ -1904,42 +1910,86 @@
     const el = $('#sync-status');
     if (el) { el.textContent = text; el.classList.toggle('err', err); }
   }
+
+  // Calls the server's account API. Throws an Error with .status and a readable message.
+  async function api(method, path, body, token) {
+    const headers = {};
+    if (body !== undefined && body !== null) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let res;
+    try {
+      res = await fetch(`api/${path}`, { method, headers, body: body == null ? undefined : JSON.stringify(body), cache: 'no-store' });
+    } catch (e) {
+      throw Object.assign(new Error('Couldn\'t reach the server. Check your connection.'), { status: 0 });
+    }
+    let out = {};
+    try { out = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok) throw Object.assign(new Error(out.error || `Server error (${res.status})`), { status: res.status, body: out });
+    return out;
+  }
+
+  async function remoteGet(p) {
+    if (p.account && p.account.token) {
+      const r = await api('GET', 'account/data', null, p.account.token);
+      return r.doc ? { rev: r.rev, payload: r.doc } : null;
+    }
+    const { id, key } = await syncKeys(p.sync.code);
+    const remote = await fetchSpace(id);
+    return remote ? { rev: remote.rev, payload: await unseal(key, remote) } : null;
+  }
+  // Returns the new revision, or null if another device saved first.
+  async function remotePut(p, base, payload) {
+    if (p.account && p.account.token) {
+      try { return (await api('PUT', 'account/data', { base, doc: payload }, p.account.token)).rev; } catch (e) { if (e.status === 409) return null; throw e; }
+    }
+    const { id, key } = await syncKeys(p.sync.code);
+    const res = await fetch(SYNC_API + id, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base, ...(await seal(key, payload)) }),
+    });
+    if (res.status === 409) return null;
+    if (!res.ok) throw new Error(`Server error ${res.status}`);
+    return (await res.json()).rev;
+  }
+
   function syncNow() {
-    const p = activeProfile();
-    if (!p || !p.sync) return Promise.resolve(false);
+    const p = activeProfile(), link = linkOf(p);
+    if (!link) return Promise.resolve(false);
     if (syncBusy) { syncQueued = true; return syncBusy; }
     syncBusy = (async () => {
       setSyncMsg('Syncing…');
       try {
-        if (!window.crypto || !crypto.subtle) throw new Error('insecure');
-        const { id, key } = await syncKeys(p.sync.code);
+        if (p.sync && !p.account && (!window.crypto || !crypto.subtle)) throw new Error('insecure');
         for (let tries = 0; ; tries++) {
           if (tries > 4) throw new Error('busy');
-          const remote = await fetchSpace(id);
+          const remote = await remoteGet(p);
           let rev = 0, merged = payloadOf(p);
           if (remote) {
             rev = remote.rev;
-            const r = await unseal(key, remote);
-            const rp = { profile: cleanProfile(r.profile), data: normalize(r.data) };
+            const rp = { profile: cleanProfile(remote.payload.profile), data: normalize(remote.payload.data || {}) };
             merged = applyPayload(p, mergePayload(merged, rp));
-            if (canon(merged) === canon(rp)) { p.sync.rev = rev; break; } // nothing new to upload
+            if (canon(merged) === canon(rp)) { link.rev = rev; break; } // nothing new to upload
           }
-          const res = await fetch(SYNC_API + id, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ base: rev, ...(await seal(key, merged)) }),
-          });
-          if (res.status === 409) continue; // another device synced in between: merge again
-          if (!res.ok) throw new Error(`Server error ${res.status}`);
-          p.sync.rev = (await res.json()).rev;
+          const next = await remotePut(p, rev, merged);
+          if (next === null) continue; // another device synced in between: merge again
+          link.rev = next;
           break;
         }
-        p.sync.at = Date.now();
+        link.at = Date.now();
         saveIndex();
-        setSyncMsg(`Last synced ${new Date(p.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
+        setSyncMsg(`Last synced ${new Date(link.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
         return true;
       } catch (e) {
         console.warn('Sync failed', e);
-        setSyncMsg(navigator.onLine === false ? 'Offline. Changes will sync when you\'re back online.' : 'Couldn\'t sync just now. It will try again.', true);
+        if (e.status === 401 && p.account) {
+          // session ended (password changed, logged out everywhere, or expired)
+          p.account.token = null;
+          saveIndex();
+          setSyncMsg('You were logged out. Log in again to keep syncing.', true);
+          renderSync();
+        } else {
+          setSyncMsg(navigator.onLine === false ? 'Offline. Changes will sync when you\'re back online.' : (e.status === 413 ? e.message : 'Couldn\'t sync just now. It will try again.'), true);
+        }
         return false;
       } finally {
         syncBusy = null;
@@ -1994,7 +2044,7 @@
 
   const syncLink = code => `${location.origin}${location.pathname}#sync=${fmtCode(code)}`;
   let showCode = false;
-  function renderSync() {
+  function renderCodeSync() {
     const el = $('#sync-card'), p = activeProfile();
     if (!el) return;
     const join = `<div class="field-label mt">${p.sync ? 'Add another synced profile to this device' : 'Already syncing on another device? Enter its code'}</div>
@@ -2027,6 +2077,7 @@
     const b = e.target.closest('button');
     if (!b) return;
     const p = activeProfile();
+    if (serverCfg.accounts && b.id !== 'sync-now') return; // the account screen handles its own buttons
     switch (b.id) {
       case 'sync-on':
         if (!window.crypto || !crypto.subtle) { toast('Sync needs a secure (https) connection'); return; }
@@ -2076,6 +2127,230 @@
     const input = $('#sync-join-code');
     if (input) input.value = fmtCode(code);
     setTimeout(() => { if (confirm('Add the synced FitTrack profile from this link to this device?')) joinSync(code); }, 200);
+  }
+
+  // ---------- Accounts ----------
+  // What this server supports. Remembered so the right screen shows when offline.
+  const CFG_KEY = 'fittrack.server';
+  let serverCfg = { accounts: false, passwordReset: false };
+  try { serverCfg = { ...serverCfg, ...JSON.parse(localStorage.getItem(CFG_KEY)) }; } catch (e) { /* defaults */ }
+  async function loadServerConfig() {
+    try {
+      const r = await fetch('api/config', { cache: 'no-store' });
+      if (!r.ok) throw new Error();
+      const c = await r.json();
+      serverCfg = { accounts: !!c.accounts, passwordReset: !!c.passwordReset };
+    } catch (e) {
+      if (navigator.onLine !== false) serverCfg = { accounts: false, passwordReset: false }; // static hosting: no server
+    }
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(serverCfg)); } catch (e) { /* ignore */ }
+    renderSync();
+  }
+
+  const acctUi = { mode: 'signup', error: '', info: '', resetToken: null, busy: false };
+  const profileIsEmpty = () => COLLS.every(k => !state[k].length);
+
+  function renderSync() {
+    const p = activeProfile();
+    if (!serverCfg.accounts) { renderCodeSync(); return; }
+    const el = $('#sync-card');
+    if (!el) return;
+    const status = syncMsg.text || (p.account && p.account.at ? `Last synced ${new Date(p.account.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : '');
+    const msg = `${acctUi.error ? `<p class="form-error" role="alert">${esc(acctUi.error)}</p>` : ''}${acctUi.info ? `<p class="form-info" role="status">${esc(acctUi.info)}</p>` : ''}`;
+
+    if (p.account && p.account.token) {
+      el.innerHTML = `<div class="card-head"><h3>Account</h3><span class="sync-on-badge">Signed in</span></div>
+        <p class="hint">Signed in as <b>${esc(p.account.email)}</b>. ${esc(p.name)}'s data is saved to your account and syncs to every device you log in on. <span id="sync-status" class="${syncMsg.err ? 'err' : ''}">${esc(status)}</span></p>
+        <div class="row wrap"><button type="button" class="btn small" id="sync-now">Sync now</button><button type="button" class="btn small" id="acct-logout">Log out</button></div>
+        ${msg}
+        <details class="acct-more"${acctUi.open ? ' open' : ''}><summary>Account settings</summary>
+          <form id="pw-form" class="form mt" autocomplete="off">
+            <input type="email" name="username" autocomplete="username" value="${esc(p.account.email)}" hidden>
+            <label><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
+            <label><span>New password</span><input type="password" name="next" autocomplete="new-password" minlength="8" required></label>
+            <div class="row"><button type="submit" class="btn small">Change password</button></div>
+            <p class="hint">Changing your password logs you out on your other devices.</p>
+          </form>
+          <div class="row wrap"><button type="button" class="btn small" id="acct-logout-all">Log out on all devices</button></div>
+          <form id="del-form" class="form mt" autocomplete="off">
+            <div class="field-label">Delete account</div>
+            <p class="hint">Deletes your account and everything saved in it from the server. ${esc(p.name)}'s data stays on this device until you delete the profile.</p>
+            <input type="email" name="username" autocomplete="username" value="${esc(p.account.email)}" hidden>
+            <label><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
+            <div class="row"><button type="submit" class="btn small danger">Delete my account</button></div>
+          </form>
+        </details>`;
+      return;
+    }
+
+    if (acctUi.resetToken) {
+      el.innerHTML = `<h3>Choose a new password</h3>
+        <form id="reset-form" class="form" autocomplete="off">
+          <label><span>New password</span><input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+          <p class="hint">At least 8 characters. You'll be logged in afterwards, and logged out everywhere else.</p>
+          ${msg}
+          <div class="row"><button type="submit" class="btn primary" ${acctUi.busy ? 'disabled' : ''}>Save new password</button><button type="button" class="btn" id="reset-cancel">Cancel</button></div>
+        </form>`;
+      return;
+    }
+
+    const expired = p.account && !p.account.token;
+    const mode = expired ? 'login' : acctUi.mode;
+    const forgot = mode === 'forgot';
+    el.innerHTML = `<h3>Account</h3>
+      <p class="hint">${expired
+        ? `You were logged out of <b>${esc(p.account.email)}</b>. Log in again to keep ${esc(p.name)}'s data in sync.`
+        : `Create a free account to keep <b>${esc(p.name)}</b>'s data safe if you lose your phone, and to use it on any phone or computer. Each person should have their own account. Each profile on this device can log in separately.`}</p>
+      ${forgot ? '' : `<div class="seg acct-seg" role="tablist">
+        <button type="button" data-acct-mode="signup" class="${mode === 'signup' ? 'on' : ''}" role="tab" aria-selected="${mode === 'signup'}">Create account</button>
+        <button type="button" data-acct-mode="login" class="${mode === 'login' ? 'on' : ''}" role="tab" aria-selected="${mode === 'login'}">Log in</button></div>`}
+      <form id="acct-form" class="form mt" data-mode="${mode}" novalidate>
+        <label><span>Email</span><input type="email" name="email" autocomplete="${mode === 'signup' ? 'email' : 'username'}" required value="${esc(expired ? p.account.email : acctUi.email || '')}"></label>
+        ${forgot ? '' : `<label><span>Password</span><input type="password" name="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" minlength="8" required></label>`}
+        ${mode === 'signup' ? '<p class="hint">At least 8 characters. Your current data on this device is saved to the new account.</p>' : ''}
+        ${forgot ? '<p class="hint">We\'ll email you a link to choose a new password.</p>' : ''}
+        ${msg}
+        <div class="row wrap">
+          <button type="submit" class="btn primary" ${acctUi.busy ? 'disabled' : ''}>${acctUi.busy ? 'Please wait…' : forgot ? 'Send reset link' : mode === 'signup' ? 'Create account' : 'Log in'}</button>
+          ${mode === 'login' && serverCfg.passwordReset ? '<button type="button" class="linkish" data-acct-mode="forgot">Forgot password?</button>' : ''}
+          ${forgot ? '<button type="button" class="btn" data-acct-mode="login">Back</button>' : ''}
+        </div>
+        ${mode === 'login' && !serverCfg.passwordReset ? '<p class="hint">Forgot your password? Password reset by email isn\'t set up on this server yet.</p>' : ''}
+      </form>
+      ${p.sync ? '<p class="hint mt">This profile also syncs with a sync code (the older way). Creating an account or logging in replaces it.</p>' : ''}`;
+  }
+
+  // After signing up / logging in: decide which profile on this device the account belongs to.
+  async function attachAccount(mode, r) {
+    const acct = { email: r.user.email, token: r.token, rev: 0, at: 0 };
+    let p = activeProfile();
+    const sameAcct = profiles.list.find(x => x.account && x.account.email === acct.email);
+    if (mode === 'signup') {
+      Object.assign(p, { account: acct }); delete p.sync;
+    } else if (sameAcct) {
+      // this account already has a profile here: just log it back in
+      sameAcct.account.token = acct.token;
+      if (sameAcct.id !== profiles.active) { saveIndex(); switchProfile(sameAcct.id); }
+      p = sameAcct;
+    } else if (!p.account && (profileIsEmpty() || confirm(`${p.name} already has data on this device. Add it to this account?\n\nOK: merge it into the account.\nCancel: keep it separate (the account opens as a new profile).`))) {
+      Object.assign(p, { account: acct }); delete p.sync;
+    } else {
+      const d = await api('GET', 'account/data', null, acct.token);
+      const prof = cleanProfile(d.doc ? d.doc.profile : { name: acct.email.split('@')[0] });
+      createProfile(prof.name, prof.avatar, d.doc ? normalize(d.doc.data || {}) : defaultState());
+      p = activeProfile();
+      p.account = acct;
+    }
+    saveIndex();
+    renderProfiles();
+    const ok = await syncNow();
+    renderSync();
+    return { p, ok };
+  }
+
+  async function submitAccountForm(form) {
+    const mode = form.dataset.mode, email = form.email.value.trim();
+    acctUi.email = email;
+    acctUi.error = acctUi.info = '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { acctUi.error = 'Enter a valid email address.'; renderSync(); return; }
+    if (mode !== 'forgot' && form.password.value.length < 8) { acctUi.error = mode === 'signup' ? 'Use at least 8 characters for your password.' : 'Wrong email or password.'; renderSync(); return; }
+    acctUi.busy = true; renderSync();
+    try {
+      if (mode === 'forgot') {
+        await api('POST', 'auth/forgot', { email });
+        acctUi.mode = 'login';
+        acctUi.info = 'If there\'s an account for that email, a reset link is on its way. Check your inbox (and spam folder).';
+      } else {
+        const r = await api('POST', `auth/${mode}`, { email, password: form.password.value });
+        acctUi.busy = false;
+        const { p, ok } = await attachAccount(mode, r);
+        toast(mode === 'signup' ? `Account created. ${p.name}'s data is saved` : ok ? `Logged in. ${p.name}'s data is up to date` : 'Logged in');
+      }
+    } catch (e) {
+      acctUi.error = e.message;
+    } finally {
+      acctUi.busy = false;
+      renderSync();
+    }
+  }
+
+  function logoutHere(p) {
+    delete p.account;
+    saveIndex();
+    syncMsg = { text: '', err: false };
+    acctUi.mode = 'login';
+    renderSync();
+  }
+
+  $('#sync-card').addEventListener('submit', async e => {
+    const f = e.target, p = activeProfile();
+    if (!serverCfg.accounts) return;
+    e.preventDefault();
+    acctUi.error = acctUi.info = '';
+    if (f.id === 'acct-form') { submitAccountForm(f); return; }
+    try {
+      if (f.id === 'pw-form') {
+        await api('POST', 'account/password', { current: f.current.value, next: f.next.value }, p.account.token);
+        acctUi.info = 'Password changed. Your other devices will ask you to log in again.';
+        acctUi.open = true;
+      } else if (f.id === 'del-form') {
+        if (!confirm(`Permanently delete the account ${p.account.email} and all data saved in it? This can't be undone.`)) return;
+        await api('DELETE', 'account', { password: f.password.value }, p.account.token);
+        logoutHere(p);
+        acctUi.mode = 'signup';
+        toast('Account deleted');
+      } else if (f.id === 'reset-form') {
+        acctUi.busy = true; renderSync();
+        const r = await api('POST', 'auth/reset', { token: acctUi.resetToken, password: f.password.value });
+        acctUi.resetToken = null; acctUi.busy = false;
+        await attachAccount('login', r);
+        toast('Password changed. You\'re logged in');
+      }
+    } catch (err) {
+      acctUi.error = err.message;
+      if (f.id === 'pw-form' || f.id === 'del-form') acctUi.open = true;
+    } finally {
+      acctUi.busy = false;
+      renderSync();
+    }
+  });
+
+  $('#sync-card').addEventListener('click', async e => {
+    if (!serverCfg.accounts) return;
+    const b = e.target.closest('button');
+    if (!b) return;
+    const p = activeProfile();
+    if (b.dataset.acctMode) {
+      acctUi.mode = b.dataset.acctMode;
+      acctUi.error = acctUi.info = '';
+      const f = $('#acct-form');
+      if (f) acctUi.email = f.email.value.trim();
+      renderSync();
+      const first = $('#acct-form input[name=email]');
+      if (first) first.focus();
+    } else if (b.id === 'acct-logout') {
+      if (!confirm(`Log out of ${p.account.email}? ${p.name}'s data stays on this device but stops syncing. To remove it from this device, delete the profile under Profiles.`)) return;
+      api('POST', 'auth/logout', {}, p.account.token).catch(() => {});
+      logoutHere(p);
+      toast('Logged out');
+    } else if (b.id === 'acct-logout-all') {
+      if (!confirm('Log out on every device, including this one?')) return;
+      try { await api('POST', 'auth/logout-all', {}, p.account.token); } catch (err) { if (err.status !== 401) { toast(err.message); return; } }
+      logoutHere(p);
+      toast('Logged out everywhere');
+    } else if (b.id === 'reset-cancel') {
+      acctUi.resetToken = null; acctUi.error = ''; renderSync();
+    }
+  }, true);
+
+  // A reset link from the email looks like …/#reset=<token>
+  function handleResetLink() {
+    const m = location.hash.match(/^#reset=([A-Za-z0-9_-]{20,100})$/);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search + '#settings');
+    acctUi.resetToken = m[1];
+    go('settings');
+    setTimeout(() => { const el = $('#sync-card'); if (el) el.scrollIntoView({ behavior: 'smooth' }); }, 100);
   }
 
   // ---------- Backup / export ----------
@@ -2160,6 +2435,7 @@
   function afterDataChange() {
     snap = snapshot();
     syncMsg = { text: '', err: false };
+    acctUi.error = acctUi.info = '';
     scheduleSync(500);
     ui.editWeight = ui.editMeasure = null;
     ui.exercise = null;
@@ -2295,6 +2571,8 @@
   const start = location.hash.slice(1);
   if (['dashboard', 'weight', 'measure', 'workout', 'settings'].includes(start)) go(start);
   handleSyncLink();
+  handleResetLink();
+  loadServerConfig();
   scheduleSync(500);
 
   // Ask the browser to keep our storage, and enable offline use where supported.

@@ -7,6 +7,7 @@ const http = require('http');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const accounts = require('./accounts');
 
 const PORT = +process.env.PORT || 8080;
 const ROOT = __dirname;
@@ -119,9 +120,23 @@ async function api(req, res, id) {
   return json(res, 405, { error: 'method not allowed' });
 }
 
+const clientIp = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
+    if (url.pathname === '/api/config') return json(res, 200, { accounts: accounts.enabled(), passwordReset: accounts.enabled() && accounts.mailEnabled() });
+    const a = url.pathname.match(/^\/api\/((?:auth|account)(?:\/[a-z-]+)?)$/);
+    if (a) {
+      if (limited(req)) return json(res, 429, { error: 'Too many requests. Slow down a little.' });
+      let body = {};
+      if (req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE') {
+        try { const raw = await readBody(req); body = raw ? JSON.parse(raw) : {}; } catch (e) { return json(res, e.status || 400, { error: 'Bad request.' }); }
+        if (!body || typeof body !== 'object') body = {};
+      }
+      const [status, out] = await accounts.handle(req, a[1], body, clientIp(req));
+      return json(res, status, out);
+    }
     const m = url.pathname.match(/^\/api\/sync\/([a-f0-9]{64})$/);
     if (m) {
       if (limited(req)) return json(res, 429, { error: 'too many requests' });
@@ -142,4 +157,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`FitTrack listening on ${PORT}, data in ${DATA}`));
+accounts.init()
+  .catch(e => console.error('Could not set up accounts:', e.message))
+  .finally(() => server.listen(PORT, () => console.log(`FitTrack listening on ${PORT}, data in ${DATA}`)));

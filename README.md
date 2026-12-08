@@ -20,7 +20,8 @@ A free, private tracker for your weight, body measurements and workouts. It need
 - **Goals**: works for losing or gaining weight. Green always means "towards your goal".
 - **Units**: kg or lb, cm or in. You can switch any time without losing precision, because values are stored in metric.
 - **Backups**: download a `.json` backup of a profile. Restore it into a profile, or import it as a new profile on another device, or export your body stats and workouts as `.csv` files to open in Excel or Google Sheets.
-- **Sync between devices** (optional, per profile): **Settings → Sync between devices → Turn on sync** gives you a private 20-character sync code. Enter it on your other phone or computer, or send yourself the **Share link**, and the profile stays in sync automatically. Changes made on both devices are merged. The data is encrypted on your device (AES-GCM, with a key derived from the sync code) before upload, so the server only ever stores data it can't read. Anyone with the code can see and change that profile, so keep it private. If you lose the code, open Settings on a device that is still syncing and tap **Show**.
+- **Accounts** (optional, per profile): **Settings → Account** to create an account with email and password, or log in. Each person's data is saved to their account and syncs automatically to every phone or computer they log in on, with changes from several devices merged. Each profile on a shared device can log in to its own account. You can change your password, log out on all devices, or delete your account and its data. Password reset by email works once an email service is set up (see below). The app still works offline and without an account.
+- **Sync codes** (the older way, used when the server has no database): a private 20-character code that syncs a profile end-to-end encrypted, without an account.
 - **Works offline** and can be installed to your phone's home screen (PWA).
 
 ## How to use it
@@ -29,6 +30,17 @@ It's a plain static website: `index.html`, `styles.css` and `app.js`. There's no
 
 - **On a computer:** open `index.html` in your browser. For offline/install support, serve the folder instead, for example with `python3 -m http.server`, then open http://localhost:8000.
 - **On your phone:** host the folder anywhere that serves static files. Free options include GitHub Pages, Netlify and Cloudflare Pages. Open the link, then choose **Add to Home Screen**. (Sync needs the small server below. Everything else works on any static host.)
-- **With sync:** run `npm start` (Node 18+, no dependencies). It serves the app and stores encrypted sync data in `DATA_DIR` (or the Railway volume, or `.data/`). On Railway, attach a volume so synced data survives redeploys.
+- **With accounts:** run `npm install` and `npm start` (Node 18+). The server serves the app and the account API.
+
+## Server setup
+
+| Variable | What it does |
+| --- | --- |
+| `DATABASE_URL` | Postgres connection string. Turns accounts on. Tables are created automatically. On Railway: `${{Postgres.DATABASE_URL}}`. |
+| `RESEND_API_KEY`, `MAIL_FROM` | Optional. Turns on password reset by email via [Resend](https://resend.com), e.g. `MAIL_FROM="FitTrack <no-reply@yourdomain.com>"`. |
+| `PUBLIC_URL` | Optional. The app's address, used in reset emails. Defaults to the Railway domain. |
+| `DATA_DIR` | Where sync-code data is kept (defaults to the Railway volume, or `.data/`). |
+
+How accounts are protected: passwords are hashed with scrypt, sessions are random tokens of which only a hash is stored, login and sign-up are rate limited, error messages don't reveal whether an email has an account, and changing or resetting a password logs out other devices. The account data itself is stored readable on the server, so the server owner can see it (sync codes, by contrast, are end-to-end encrypted).
 
 > Your data lives in the browser you use. Clearing that browser's site data deletes it, so use **Settings → Download backup** now and then.
