@@ -502,10 +502,14 @@
 
   // ---------- Weight form ----------
   const wf = $('#weight-form');
-  function resetWeightForm() {
+  // After saving a new entry, forms keep the date that was used (handy when catching up on past
+  // days); anything else (cancel, finishing an edit, first load) goes back to today.
+  const dateOr = keep => (typeof keep === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(keep) ? keep : todayStr());
+
+  function resetWeightForm(keepDate) {
     ui.editWeight = null;
     wf.reset();
-    wf.date.value = todayStr();
+    wf.date.value = dateOr(keepDate);
     $('#weight-form-title').textContent = 'Log weight';
     $('[data-cancel]', wf).classList.add('hidden');
   }
@@ -514,24 +518,28 @@
     const date = wf.date.value, val = parseFloat(wf.weight.value);
     if (!date || !(val > 0)) return;
     const kg = fromW(val), note = wf.note.value.trim();
-    if (ui.editWeight) state.weights = state.weights.filter(w => w.id !== ui.editWeight);
+    const editing = ui.editWeight;
+    // one weigh-in per day: ask before overwriting a different entry on that date
+    const clash = state.weights.find(w => w.date === date && w.id !== editing);
+    if (clash && !confirm(`You already have ${fmtW(clash.kg)} logged on ${fmtDate(date)}. Replace it with ${fmtW(kg)}?`)) return;
+    if (editing) state.weights = state.weights.filter(w => w.id !== editing);
     const existing = state.weights.find(w => w.date === date);
     if (existing) Object.assign(existing, { kg, note });
     else state.weights.push({ id: uid(), date, kg, note });
     sortByDate(state.weights);
     save();
-    toast(existing ? 'Entry updated' : 'Weight saved');
-    resetWeightForm();
+    toast(existing || editing ? 'Entry updated' : 'Weight saved');
+    resetWeightForm(editing ? null : date);
     renderAll();
   });
-  $('[data-cancel]', wf).addEventListener('click', resetWeightForm);
+  $('[data-cancel]', wf).addEventListener('click', () => resetWeightForm());
 
   // ---------- Measurement form ----------
   const mf = $('#measure-form');
-  function resetMeasureForm() {
+  function resetMeasureForm(keepDate) {
     ui.editMeasure = null;
     mf.reset();
-    mf.date.value = todayStr();
+    mf.date.value = dateOr(keepDate);
     $('#measure-form-title').textContent = 'Log measurements';
     $('[data-cancel]', mf).classList.add('hidden');
   }
@@ -545,6 +553,7 @@
     }
     if (!Object.keys(values).length) { toast('Enter at least one measurement'); return; }
     const note = mf.note.value.trim();
+    const editing = ui.editMeasure;
     if (ui.editMeasure) state.measurements = state.measurements.filter(m => m.id !== ui.editMeasure);
     const existing = state.measurements.find(m => m.date === date);
     if (existing) {
@@ -555,11 +564,11 @@
     }
     sortByDate(state.measurements);
     save();
-    toast(existing ? 'Measurements merged into that day' : 'Measurements saved');
-    resetMeasureForm();
+    toast(existing ? 'Measurements merged into that day' : editing ? 'Measurements updated' : 'Measurements saved');
+    resetMeasureForm(editing ? null : date);
     renderAll();
   });
-  $('[data-cancel]', mf).addEventListener('click', resetMeasureForm);
+  $('[data-cancel]', mf).addEventListener('click', () => resetMeasureForm());
 
   // ---------- Edit / delete (delegated) ----------
   document.addEventListener('click', e => {
@@ -933,11 +942,11 @@
   $('#add-cardio').addEventListener('click', () => addToDraft(blankCardio()));
 
   const wkf = $('#workout-form');
-  function resetWorkoutForm() {
+  function resetWorkoutForm(keepDate) {
     ui.editWorkout = null;
     ui.draft = [blankExercise()];
     wkf.reset();
-    wkf.date.value = todayStr();
+    wkf.date.value = dateOr(keepDate);
     $('#workout-form-title').textContent = 'Log workout';
     $('[data-cancel]', wkf).classList.add('hidden');
     renderDraft();
@@ -988,10 +997,10 @@
     ui.exercise = { name: exercises[0].name, type: exercises[0].type };
     save();
     toast(existing ? 'Workout updated' : 'Workout saved 💪');
-    resetWorkoutForm();
+    resetWorkoutForm(existing ? null : w.date);
     renderAll();
   });
-  $('[data-cancel]', wkf).addEventListener('click', resetWorkoutForm);
+  $('[data-cancel]', wkf).addEventListener('click', () => resetWorkoutForm());
 
   $('#workout-list').addEventListener('click', e => {
     const b = e.target.closest('button');
