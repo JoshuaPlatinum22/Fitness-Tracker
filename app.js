@@ -33,7 +33,8 @@
   // ---------- State ----------
   const defaultState = () => ({
     settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null, sex: '', birth: '', repRanges: {},
-      rest: { sec: 90, sound: true, vibrate: true, wake: true } },
+      rest: { sec: 90, sound: true, vibrate: true, wake: true },
+      weekGoal: 1, remind: { weighDays: [], weighTime: '07:00', trainDays: [], trainTime: '18:00' } },
     weights: [],       // { id, date: 'YYYY-MM-DD', kg, note }
     measurements: [],  // { id, date, values: { site: cm | % }, note }
     workouts: [],      // { id, date, name, note, exercises: [{ name, sets: [{ reps, kg }] }] }
@@ -64,6 +65,11 @@
       sec: Number.isInteger(r.sec) && r.sec >= 10 && r.sec <= 900 ? r.sec : 90,
       sound: r.sound !== false, vibrate: r.vibrate !== false, wake: r.wake !== false,
     };
+    s.weekGoal = Number.isInteger(s.weekGoal) && s.weekGoal >= 1 && s.weekGoal <= 7 ? s.weekGoal : 1;
+    const rm = s.remind && typeof s.remind === 'object' ? s.remind : {};
+    const dayList = v => (Array.isArray(v) ? [...new Set(v.filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : []);
+    const hhmm = (v, d) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d);
+    s.remind = { weighDays: dayList(rm.weighDays), weighTime: hhmm(rm.weighTime, '07:00'), trainDays: dayList(rm.trainDays), trainTime: hhmm(rm.trainTime, '18:00') };
     const rr = {};
     if (s.repRanges && typeof s.repRanges === 'object') {
       for (const [k, v] of Object.entries(s.repRanges)) {
@@ -366,6 +372,7 @@
     }
     if (state.workouts.length) {
       const week = inRange(state.workouts, 6).length, month = inRange(state.workouts, 29).length; // today + previous days
+      cards.push(streakCard());
       cards.push(`<div class="stat"><div class="label">Workouts, last 7 days</div><div class="value">${week}</div><div class="sub">${month} in the last 30 days</div></div>`);
       const cardio = inRange(state.workouts, 6).flatMap(w => w.exercises.filter(e => e.type === 'cardio'));
       if (state.workouts.some(w => w.exercises.some(e => e.type === 'cardio'))) {
@@ -472,6 +479,7 @@
     f.birth.value = s.birth;
     f.birth.max = todayStr();
     renderRestSettings();
+    renderRemindSettings();
     f.weightUnit.value = s.weightUnit;
     f.lengthUnit.value = s.lengthUnit;
     f.height.value = s.heightCm ? round1(toL(s.heightCm)) : '';
@@ -486,8 +494,11 @@
   }
 
   function renderAll() {
+    ui.records = computeRecords();
     renderUnits();
+    renderNudges();
     renderStats();
+    renderWeekly();
     renderWeightChart($('#dash-chart'), ui.ranges.dash);
     renderDashMeasure();
     renderWeightChart($('#weight-chart'), ui.ranges.weight);
@@ -922,6 +933,7 @@
           </div>
         </div>
         <ul class="wo-ex">${w.exercises.map(e => `<li><span>${e.type === 'cardio' ? '<span class="dot-cardio" title="Cardio"></span>' : ''}${esc(e.name)}</span><span class="flat">${esc(exSummary(e))}</span></li>`).join('')}</ul>
+        ${(ui.records.get(w.id) || []).map(r => `<div class="wo-pr">🏆 ${recordLine(r)}</div>`).join('')}
         <div class="wo-foot flat">${foot.join(' · ')}</div>
       </div>`;
     }).join('');
@@ -1127,14 +1139,18 @@
     if (!exercises.length) { toast('Add an exercise or cardio activity first'); return; }
     const w = { date: wkf.date.value, name: wkf.wname.value.trim(), note: wkf.note.value.trim(), exercises };
     const existing = ui.editWorkout && state.workouts.find(x => x.id === ui.editWorkout);
+    const streakBefore = streakInfo();
+    const newId = uid();
     if (existing) Object.assign(existing, w);
-    else state.workouts.push({ id: uid(), ...w });
+    else state.workouts.push({ id: newId, ...w });
     sortByDate(state.workouts);
     ui.exercise = { name: exercises[0].name, type: exercises[0].type };
     save();
-    toast(existing ? 'Workout updated' : 'Workout saved 💪');
     resetWorkoutForm(existing ? null : w.date);
     renderAll();
+    const nRec = existing ? 0 : (ui.records.get(newId) || []).length;
+    if (!existing) celebrate(newId, streakBefore);
+    toast(existing ? 'Workout updated' : nRec ? `Workout saved 💪 ${plural(nRec, 'new record')}!` : 'Workout saved 💪');
   });
   $('[data-cancel]', wkf).addEventListener('click', () => resetWorkoutForm());
 
@@ -1182,6 +1198,247 @@
       }
     }
     download(`fittrack-${fileSlug()}-workouts-${todayStr()}.csv`, rows.join('\n'), 'text/csv');
+  });
+
+  // ---------- Personal records ----------
+  // Goes through workouts oldest first and notes each exercise that beat its own earlier best.
+  // Returns a Map from workout id to [{ name, what, kind }]. A first-ever session doesn't count as a record.
+  function computeRecords() {
+    const best = new Map(), out = new Map(), EPS = 1e-9;
+    for (const w of state.workouts) {
+      const recs = [];
+      for (const ex of w.exercises) {
+        const k = ex.type + ':' + exKey(ex.name), b = best.get(k), name = ex.name;
+        if (ex.type === 'cardio') {
+          const pace = ex.km >= 1 ? ex.min / ex.km : Infinity;
+          if (b) {
+            if (ex.km > 0 && b.km > 0 && ex.km > b.km + EPS) recs.push({ name, what: fmtD(ex.km), kind: 'longest distance' });
+            else if (pace < Infinity && b.pace < Infinity && pace < b.pace - EPS) recs.push({ name, what: fmtPace(ex.min, ex.km), kind: 'fastest pace' });
+            else if (ex.min > b.min + EPS) recs.push({ name, what: fmtMin(ex.min), kind: 'longest session' });
+          }
+          best.set(k, { km: Math.max(b ? b.km : 0, ex.km), min: Math.max(b ? b.min : 0, ex.min), pace: Math.min(b ? b.pace : Infinity, pace) });
+        } else {
+          let top = null, topE = null, reps = 0;
+          for (const s of ex.sets) {
+            if (!s.kg) { reps = Math.max(reps, s.reps); continue; }
+            if (!top || s.kg > top.kg || (s.kg === top.kg && s.reps > top.reps)) top = s;
+            if (!topE || e1rm(s.kg, s.reps) > e1rm(topE.kg, topE.reps)) topE = s;
+          }
+          const e = topE ? e1rm(topE.kg, topE.reps) : 0;
+          if (b) {
+            if (top && b.kg > 0 && top.kg > b.kg + EPS) recs.push({ name, what: `${fmtW(top.kg)} × ${top.reps}`, kind: 'heaviest ever' });
+            else if (topE && b.e > 0 && e > b.e + EPS) recs.push({ name, what: `${fmtW(topE.kg)} × ${topE.reps}`, kind: 'best set' });
+            else if (!top && b.reps > 0 && reps > b.reps) recs.push({ name, what: `${reps} reps`, kind: 'most reps' });
+          }
+          best.set(k, { kg: Math.max(b ? b.kg : 0, top ? top.kg : 0), e: Math.max(b ? b.e : 0, e), reps: Math.max(b ? b.reps : 0, reps) });
+        }
+      }
+      if (recs.length) out.set(w.id, recs);
+    }
+    return out;
+  }
+  ui.records = new Map();
+  const recordLine = r => `<strong>${esc(r.name)}</strong> ${esc(r.what)} <span class="flat">(${r.kind})</span>`;
+
+  // ---------- Weeks and streaks (weeks start on Monday) ----------
+  const dstr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function weekStart(d) {
+    const x = new Date(d);
+    x.setHours(0, 0, 0, 0);
+    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+    return x;
+  }
+  const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  function streakInfo() {
+    const goal = state.settings.weekGoal;
+    const counts = new Map();
+    for (const w of state.workouts) {
+      const k = dstr(weekStart(parseDate(w.date)));
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    const n = d => counts.get(dstr(d)) || 0;
+    const thisWk = weekStart(new Date());
+    const thisCount = n(thisWk), thisDone = thisCount >= goal;
+    // The current week only counts once it's done; until then the streak runs up to last week.
+    let cur = thisDone ? 1 : 0;
+    for (let d = addDays(thisWk, -7); n(d) >= goal; d = addDays(d, -7)) cur++;
+    let best = 0, run = 0;
+    if (state.workouts.length) {
+      for (let d = weekStart(parseDate(state.workouts[0].date)); d <= thisWk; d = addDays(d, 7)) {
+        if (n(d) >= goal) best = Math.max(best, ++run);
+        else if (+d !== +thisWk) run = 0;
+      }
+    }
+    const daysLeft = 7 - ((new Date().getDay() + 6) % 7); // today included
+    return { cur, best, goal, thisCount, thisDone, daysLeft };
+  }
+
+  function streakCard() {
+    const s = streakInfo();
+    const left = s.goal - s.thisCount;
+    const sub = s.thisDone
+      ? `This week done ✓ · best ${plural(s.best, 'week')}`
+      : `${s.thisCount} of ${s.goal} this week · ${left} more by Sunday${s.cur ? ` makes it ${s.cur + 1}` : ''}`;
+    return `<div class="stat"><div class="label">Workout streak</div><div class="value">${s.cur ? `🔥 ${plural(s.cur, 'week')}` : 'No streak yet'}</div><div class="sub">${sub}</div></div>`;
+  }
+
+  // ---------- Weekly summary ----------
+  function weekTotals(from, to) { // from/to are 'YYYY-MM-DD', to exclusive
+    const inWk = x => x.date >= from && x.date < to;
+    const ws = state.workouts.filter(inWk), weights = state.weights.filter(inWk);
+    let vol = 0, cmin = 0, recs = [];
+    for (const w of ws) {
+      for (const e of w.exercises) {
+        if (e.type === 'cardio') cmin += e.min;
+        else vol += e.sets.reduce((a, s) => a + s.reps * s.kg, 0);
+      }
+      recs = recs.concat(ui.records.get(w.id) || []);
+    }
+    return {
+      workouts: ws.length, vol, cmin, recs,
+      avgKg: weights.length ? weights.reduce((a, w) => a + w.kg, 0) / weights.length : null,
+      weighIns: weights.length,
+    };
+  }
+
+  function renderWeekly() {
+    const el = $('#dash-week');
+    const thisWk = weekStart(new Date()), lastWk = addDays(thisWk, -7);
+    const T = weekTotals(dstr(thisWk), dstr(addDays(thisWk, 7))), L = weekTotals(dstr(lastWk), dstr(thisWk));
+    const any = x => x.workouts || x.weighIns;
+    if (!any(T) && !any(L)) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    el.classList.remove('hidden');
+    const num = v => Math.round(v).toLocaleString();
+    // more is better for everything except weight, which follows the goal
+    const change = (t, l, unit = '') => {
+      const d = Math.round(t) - Math.round(l);
+      if (!d) return '<span class="flat">same</span>';
+      // a drop is shown in grey, not red, because this week isn't over yet
+      return `<span class="${d > 0 ? 'down' : 'flat'}">${d > 0 ? '+' : '−'}${num(Math.abs(d))}${unit}</span>`;
+    };
+    const rows = [];
+    const wt = v => (v == null ? '<span class="flat">—</span>' : fmtW(v));
+    rows.push(['Avg. weight', wt(L.avgKg), wt(T.avgKg), L.avgKg != null && T.avgKg != null ? deltaHtml(toW(T.avgKg - L.avgKg), wU(), lowerIsGoodForGoal()) : '<span class="flat">—</span>']);
+    rows.push(['Workouts', L.workouts, `${T.workouts}<span class="flat"> / ${state.settings.weekGoal}</span>`, change(T.workouts, L.workouts)]);
+    if (T.vol || L.vol) rows.push([`Weight lifted`, `${num(toW(L.vol))} ${wU()}`, `${num(toW(T.vol))} ${wU()}`, change(toW(T.vol), toW(L.vol), ` ${wU()}`)]);
+    if (T.cmin || L.cmin) rows.push(['Cardio', `${num(L.cmin)} min`, `${num(T.cmin)} min`, change(T.cmin, L.cmin, ' min')]);
+    rows.push(['Records 🏆', L.recs.length, T.recs.length, change(T.recs.length, L.recs.length)]);
+    const short = d => fmtDate(dstr(d), { day: 'numeric', month: 'short' });
+    el.innerHTML = `<div class="card-head"><h3>This week</h3><span class="flat small">${short(thisWk)} – ${short(addDays(thisWk, 6))}</span></div>
+      <table class="week-table">
+        <thead><tr><th></th><th>Last week</th><th>This week</th><th></th></tr></thead>
+        <tbody>${rows.map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td><td><strong>${r[2]}</strong></td><td>${r[3]}</td></tr>`).join('')}</tbody>
+      </table>
+      ${T.recs.length ? `<ul class="pr-list">${T.recs.map(r => `<li>🏆 ${recordLine(r)}</li>`).join('')}</ul>` : ''}
+      <p class="hint">This week is so far (Monday to today), so it can look low early in the week.</p>`;
+  }
+
+  // ---------- Nudges (shown on the Overview) ----------
+  const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  function renderNudges() {
+    const el = $('#dash-nudge'), r = state.settings.remind, today = todayStr(), dow = new Date().getDay();
+    const items = [];
+    const weighedToday = state.weights.some(w => w.date === today);
+    const trainedToday = state.workouts.some(w => w.date === today);
+    const lastW = state.weights[state.weights.length - 1];
+    if (r.weighDays.includes(dow) && !weighedToday) {
+      items.push(`<li><span>⚖️ Weigh-in day today.</span><button class="btn small primary" data-goto="weight">Log weight</button></li>`);
+    } else if (!r.weighDays.length && lastW && !weighedToday && daysBetween(lastW.date, today) >= 7) {
+      items.push(`<li><span>⚖️ It's been ${daysBetween(lastW.date, today)} days since your last weigh-in.</span><button class="btn small" data-goto="weight">Log weight</button></li>`);
+    }
+    if (r.trainDays.includes(dow) && !trainedToday) {
+      items.push(`<li><span>🏋️ Training day today.</span><button class="btn small primary" data-goto="workout">Log workout</button></li>`);
+    }
+    const s = streakInfo();
+    if (s.cur && !s.thisDone && s.goal - s.thisCount >= s.daysLeft - 1 && !trainedToday) {
+      const left = s.goal - s.thisCount;
+      items.push(`<li><span>🔥 ${plural(left, 'more workout')} by Sunday keeps your ${plural(s.cur, 'week')} streak going.</span>${r.trainDays.includes(dow) ? '' : '<button class="btn small" data-goto="workout">Log workout</button>'}</li>`);
+    }
+    el.innerHTML = items.length ? `<ul class="nudge-list">${items.join('')}</ul>` : '';
+    el.classList.toggle('hidden', !items.length);
+  }
+
+  // ---------- Celebration after saving a workout ----------
+  function celebrate(workoutId, streakBefore) {
+    const lines = (ui.records.get(workoutId) || []).map(r => `<li>🏆 New best: ${recordLine(r)}</li>`);
+    const after = streakInfo();
+    if (after.thisDone && !streakBefore.thisDone) {
+      lines.push(after.cur > 1
+        ? `<li>🔥 ${after.cur} weeks in a row!${after.cur >= after.best ? ' Your best streak yet.' : ''}</li>`
+        : `<li>🔥 Weekly goal reached. That's week 1 of a new streak.</li>`);
+    }
+    const el = $('#celebrate');
+    if (!lines.length) { el.classList.add('hidden'); return 0; }
+    el.innerHTML = `<div class="card-head"><h3>Nice work! 🎉</h3><button type="button" class="btn small" data-close-celebrate aria-label="Close">✕</button></div><ul class="pr-list">${lines.join('')}</ul>`;
+    el.classList.remove('hidden');
+    el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+    window.scrollTo({ top: 0, behavior: 'smooth' }); // it sits at the top of the Workouts tab
+    return lines.length;
+  }
+  $('#celebrate').addEventListener('click', e => {
+    if (e.target.closest('[data-close-celebrate]')) $('#celebrate').classList.add('hidden');
+  });
+
+  // ---------- Reminders (settings + calendar file) ----------
+  const mf2 = $('#remind-form');
+  const dayPicker = (name) => [1, 2, 3, 4, 5, 6, 0].map(d => `<label class="day"><input type="checkbox" name="${name}" value="${d}"><span>${DAY_NAMES[d].slice(0, 2)}</span></label>`).join('');
+  $('#weigh-days').innerHTML = dayPicker('weighDay');
+  $('#train-days').innerHTML = dayPicker('trainDay');
+  function renderRemindSettings() {
+    const s = state.settings, r = s.remind;
+    mf2.weekGoal.value = String(s.weekGoal);
+    $$('[name=weighDay]', mf2).forEach(c => (c.checked = r.weighDays.includes(+c.value)));
+    $$('[name=trainDay]', mf2).forEach(c => (c.checked = r.trainDays.includes(+c.value)));
+    mf2.weighTime.value = r.weighTime;
+    mf2.trainTime.value = r.trainTime;
+  }
+  mf2.addEventListener('change', () => {
+    const days = n => $$(`[name=${n}]:checked`, mf2).map(c => +c.value).sort();
+    const okTime = (v, d) => (/^\d{2}:\d{2}$/.test(v) ? v : d);
+    state.settings.weekGoal = +mf2.weekGoal.value;
+    state.settings.remind = {
+      weighDays: days('weighDay'), weighTime: okTime(mf2.weighTime.value, '07:00'),
+      trainDays: days('trainDay'), trainTime: okTime(mf2.trainTime.value, '18:00'),
+    };
+    save();
+    renderAll();
+    toast('Saved');
+  });
+  mf2.addEventListener('submit', e => e.preventDefault());
+
+  const ICS_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  function icsEvent(key, title, desc, days, time) {
+    const [hh, mm] = time.split(':');
+    let d = new Date(); d.setHours(0, 0, 0, 0);
+    while (!days.includes(d.getDay())) d = addDays(d, 1); // first time must be one of the chosen days
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    const url = location.origin + location.pathname;
+    return [
+      'BEGIN:VEVENT',
+      `UID:fittrack-${key}-${profiles.active}@fittrack`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${dstr(d).replace(/-/g, '')}T${hh}${mm}00`,
+      'DURATION:PT15M',
+      `RRULE:FREQ=WEEKLY;BYDAY=${days.map(i => ICS_DAYS[i]).join(',')}`,
+      `SUMMARY:${title}`,
+      `DESCRIPTION:${desc} ${url}`,
+      `URL:${url}`,
+      'TRANSP:TRANSPARENT',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:PT0M', 'END:VALARM',
+      'END:VEVENT',
+    ];
+  }
+  $('#remind-ics').addEventListener('click', () => {
+    const r = state.settings.remind;
+    if (!r.weighDays.length && !r.trainDays.length) { toast('Pick at least one weigh-in or training day first'); return; }
+    let lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FitTrack//Reminders//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+    if (r.weighDays.length) lines = lines.concat(icsEvent('weigh', 'Weigh in - FitTrack', 'Time to log your weight in FitTrack.', r.weighDays, r.weighTime));
+    if (r.trainDays.length) lines = lines.concat(icsEvent('train', 'Workout - FitTrack', 'Training day! Log your workout in FitTrack.', r.trainDays, r.trainTime));
+    lines.push('END:VCALENDAR');
+    download(`fittrack-reminders-${fileSlug()}.ics`, lines.join('\r\n') + '\r\n', 'text/calendar');
+    toast('Open the file to add the reminders to your calendar');
   });
 
   // ---------- Rest timer ----------

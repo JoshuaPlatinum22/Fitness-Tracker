@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=10">
+  <link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
   <header class="topbar">
@@ -43,7 +43,9 @@
           <button class="btn" data-goto="workout">Log workout</button>
         </div>
       </div>
+      <div class="card nudge hidden" id="dash-nudge"></div>
       <div class="stats" id="stats"></div>
+      <div class="card hidden" id="dash-week"></div>
       <div class="card ready hidden" id="dash-ready"></div>
       <div class="card">
         <div class="card-head">
@@ -124,6 +126,7 @@
 
     <!-- WORKOUTS -->
     <section id="view-workout" class="view">
+      <div id="celebrate" class="card celebrate hidden" role="status"></div>
       <form id="workout-form" class="card form" autocomplete="off" novalidate>
         <h3 id="workout-form-title">Log workout</h3>
         <div class="grid2">
@@ -192,6 +195,21 @@
         </div>
         <div class="row"><button class="btn primary" type="submit">Save profile</button></div>
       </form>
+      <form id="remind-form" class="card form" autocomplete="off">
+        <h3>Streaks &amp; reminders</h3>
+        <label class="narrow"><span>Weekly workout goal</span><select name="weekGoal">
+          <option value="1">1 workout a week</option><option value="2">2 workouts a week</option><option value="3">3 workouts a week</option><option value="4">4 workouts a week</option><option value="5">5 workouts a week</option><option value="6">6 workouts a week</option><option value="7">7 workouts a week</option>
+        </select></label>
+        <p class="hint">Every week you hit this goal adds to your 🔥 streak.</p>
+        <div class="field-label">Weigh-in days</div>
+        <div class="days-row"><div class="days" id="weigh-days"></div><input type="time" name="weighTime" aria-label="Weigh-in time"></div>
+        <div class="field-label">Training days</div>
+        <div class="days-row"><div class="days" id="train-days"></div><input type="time" name="trainTime" aria-label="Training time"></div>
+        <p class="hint">On these days the Overview shows a reminder until you've logged. For an alert when the app is closed, add the reminders to your phone's calendar:</p>
+        <div class="row"><button type="button" class="btn small" id="remind-ics">📅 Add reminders to my calendar</button></div>
+        <p class="hint">This downloads a calendar file. Open it and choose <em>Add</em>. If you change your days later, delete the old FitTrack events from your calendar and add the new file.</p>
+      </form>
+
       <form id="rest-form" class="card form" autocomplete="off">
         <h3>Rest timer</h3>
         <p class="hint">While logging a workout, tap ✓ next to a set when you finish it and the countdown starts.</p>
@@ -247,6 +265,6 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>
