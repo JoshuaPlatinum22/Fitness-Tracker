@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
   <header class="topbar">
@@ -135,6 +135,7 @@
         <div class="row wrap">
           <button type="button" class="btn" id="add-ex">+ Strength exercise</button>
           <button type="button" class="btn" id="add-cardio">+ Cardio</button>
+          <button type="button" class="btn" id="start-rest" title="Start the rest timer">⏱ Rest timer</button>
         </div>
         <label class="mt"><span>Note (optional)</span><input type="text" name="note" maxlength="140" placeholder="e.g. felt strong, short on time"></label>
         <div class="row">
@@ -191,6 +192,16 @@
         </div>
         <div class="row"><button class="btn primary" type="submit">Save profile</button></div>
       </form>
+      <form id="rest-form" class="card form" autocomplete="off">
+        <h3>Rest timer</h3>
+        <p class="hint">While logging a workout, tap ✓ next to a set when you finish it and the countdown starts.</p>
+        <label class="narrow"><span>Default rest</span><select name="sec"></select></label>
+        <label class="check"><input type="checkbox" name="sound"> Beep when rest is over</label>
+        <label class="check"><input type="checkbox" name="vibrate"> Vibrate when rest is over <small class="flat">(Android)</small></label>
+        <label class="check"><input type="checkbox" name="wake"> Keep the screen on while resting</label>
+        <div class="row"><button type="button" class="btn small" id="rest-test">Test sound &amp; vibration</button></div>
+        <p class="hint">Phones pause web apps when the screen locks, so keep the app open during your rest. That's what "keep the screen on" is for.</p>
+      </form>
       <div class="card">
         <div class="card-head"><h3>Profiles</h3><button class="btn small" id="add-profile">+ Add profile</button></div>
         <p class="hint">Everyone using this device can have their own profile. Each one keeps its own weight, measurements, workouts and settings. Switch profiles from the button at the top.</p>
@@ -225,7 +236,17 @@
     </form>
   </dialog>
 
+  <div id="rest-bar" class="rest-bar hidden" role="timer">
+    <div class="rest-prog"><div id="rest-fill"></div></div>
+    <div class="rest-row">
+      <div class="rest-info"><span class="rest-time" id="rest-time">1:30</span><span class="rest-label" id="rest-label">Resting</span></div>
+      <button type="button" class="btn small" data-rest="-15" aria-label="15 seconds less">−15s</button>
+      <button type="button" class="btn small" data-rest="15" aria-label="15 seconds more">+15s</button>
+      <button type="button" class="btn small" data-rest="skip">Skip</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // Offline support. Online: always fetch fresh files (bypassing the browser's HTTP cache)
 // and keep a copy. Offline: serve the last copy. This avoids ever mixing old and new files.
-const CACHE = 'fittrack-v8';
-const ASSETS = ['./', 'index.html', 'styles.css?v=8', 'app.js?v=8', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'fittrack-v10';
+const ASSETS = ['./', 'index.html', 'styles.css?v=10', 'app.js?v=10', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(

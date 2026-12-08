@@ -32,7 +32,8 @@
 
   // ---------- State ----------
   const defaultState = () => ({
-    settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null, sex: '', birth: '', repRanges: {} },
+    settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null, sex: '', birth: '', repRanges: {},
+      rest: { sec: 90, sound: true, vibrate: true, wake: true } },
     weights: [],       // { id, date: 'YYYY-MM-DD', kg, note }
     measurements: [],  // { id, date, values: { site: cm | % }, note }
     workouts: [],      // { id, date, name, note, exercises: [{ name, sets: [{ reps, kg }] }] }
@@ -58,6 +59,11 @@
     s.heightCm = +s.heightCm > 0 ? +s.heightCm : null;
     s.goalKg = +s.goalKg > 0 ? +s.goalKg : null;
     if (!['male', 'female'].includes(s.sex)) s.sex = '';
+    const r = s.rest && typeof s.rest === 'object' ? s.rest : {};
+    s.rest = {
+      sec: Number.isInteger(r.sec) && r.sec >= 10 && r.sec <= 900 ? r.sec : 90,
+      sound: r.sound !== false, vibrate: r.vibrate !== false, wake: r.wake !== false,
+    };
     const rr = {};
     if (s.repRanges && typeof s.repRanges === 'object') {
       for (const [k, v] of Object.entries(s.repRanges)) {
@@ -465,6 +471,7 @@
     f.sex.value = s.sex;
     f.birth.value = s.birth;
     f.birth.max = todayStr();
+    renderRestSettings();
     f.weightUnit.value = s.weightUnit;
     f.lengthUnit.value = s.lengthUnit;
     f.height.value = s.heightCm ? round1(toL(s.heightCm)) : '';
@@ -878,13 +885,14 @@
       return `<div class="ex" data-ex="${i}">
         <span class="ex-tag">Strength</span>
         ${draftHead(ex, i, 'Exercise, e.g. Bench press', 'ex-names')}
-        <div class="set-row set-head"><span>Set</span><span>Reps</span><span>Weight (${wU()})</span><span></span></div>
+        <div class="set-row set-head"><span>Set</span><span>Reps</span><span>Weight (${wU()})</span><span></span><span title="Tap ✓ when you finish a set to start the rest timer">Done</span></div>
         ${ex.sets.map((s, j) => `
           <div class="set-row" data-set="${j}">
             <span class="set-n">${j + 1}</span>
             <input type="number" data-f="reps" min="0" step="1" inputmode="numeric" placeholder="reps" value="${esc(s.reps)}" aria-label="Reps, set ${j + 1}">
             <input type="number" data-f="w" min="0" step="any" inputmode="decimal" placeholder="—" value="${esc(s.w)}" aria-label="Weight, set ${j + 1}">
             <button type="button" class="btn small" data-rm-set aria-label="Remove set ${j + 1}">−</button>
+            <button type="button" class="btn small set-done ${s.done ? 'on' : ''}" data-done-set aria-pressed="${s.done ? 'true' : 'false'}" aria-label="Set ${j + 1} done, start rest timer">✓</button>
           </div>`).join('')}
         <button type="button" class="btn small" data-add-set>+ Add set</button>
       </div>`;
@@ -1026,7 +1034,14 @@
     const exEl = e.target.closest('[data-ex]');
     if (!b || !exEl) return;
     const i = +exEl.dataset.ex, ex = ui.draft[i];
-    if ('useSuggest' in b.dataset) {
+    if ('doneSet' in b.dataset) {
+      const j = +b.closest('[data-set]').dataset.set, set = ex.sets[j];
+      set.done = !set.done;
+      b.classList.toggle('on', set.done);
+      b.setAttribute('aria-pressed', String(set.done));
+      if (set.done) startRest(`${ex.name.trim() || 'Exercise'} · set ${j + 1} done`);
+      else if (timer.end) stopRest();
+    } else if ('useSuggest' in b.dataset) {
       const sg = suggestion(ex.name, ui.editWorkout);
       if (!sg) return;
       ex.sets = sg.reps.map(r => ({ reps: String(r), w: sg.w ? String(sg.w) : '' }));
@@ -1035,7 +1050,7 @@
     } else if ('addSet' in b.dataset) {
       // new set copies the previous one, since most sets repeat
       const prev = ex.sets[ex.sets.length - 1];
-      ex.sets.push(prev ? { ...prev } : blankSet());
+      ex.sets.push(prev ? { ...prev, done: false } : blankSet());
       renderDraft();
       const inputs = $$(`[data-ex="${i}"] [data-f="reps"]`);
       inputs[inputs.length - 1].focus();
@@ -1167,6 +1182,172 @@
       }
     }
     download(`fittrack-${fileSlug()}-workouts-${todayStr()}.csv`, rows.join('\n'), 'text/csv');
+  });
+
+  // ---------- Rest timer ----------
+  // Uses an end timestamp (not a counter), so it stays correct even if the browser
+  // throttles timers in the background. Survives a reload via sessionStorage.
+  const REST_OPTIONS = [30, 45, 60, 90, 120, 150, 180, 240, 300];
+  const REST_KEY = 'fittrack.rest';
+  const restCfg = () => state.settings.rest;
+  const timer = { end: 0, total: 0, tick: null, doneTimer: null, wake: null };
+  const restBar = $('#rest-bar');
+  const fmtClock = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  const fmtRestOpt = s => (s < 60 ? `${s} s` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} min`);
+
+  let audioCtx = null;
+  function unlockAudio() {
+    // Browsers only allow sound after a tap, so the audio is prepared when a timer is started.
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) { audioCtx = null; }
+  }
+  function beep() {
+    if (!audioCtx) return;
+    const t0 = audioCtx.currentTime;
+    [0, 0.28, 0.56].forEach((d, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = i === 2 ? 1320 : 880;
+      g.gain.setValueAtTime(0.0001, t0 + d);
+      g.gain.exponentialRampToValueAtTime(0.5, t0 + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + (i === 2 ? 0.45 : 0.2));
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t0 + d);
+      o.stop(t0 + d + 0.5);
+    });
+  }
+
+  async function keepAwake(on) {
+    try {
+      if (on && restCfg().wake && 'wakeLock' in navigator && !timer.wake && !document.hidden) {
+        timer.wake = await navigator.wakeLock.request('screen');
+        timer.wake.addEventListener('release', () => { timer.wake = null; });
+      } else if (!on && timer.wake) {
+        const w = timer.wake; timer.wake = null; await w.release();
+      }
+    } catch (e) { /* not supported or not allowed: the timer still works */ }
+  }
+
+  function persistRest(label) {
+    try {
+      if (timer.end) sessionStorage.setItem(REST_KEY, JSON.stringify({ end: timer.end, total: timer.total, label }));
+      else sessionStorage.removeItem(REST_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function showRest(label) {
+    $('#rest-label').textContent = label;
+    restBar.classList.remove('hidden', 'done');
+    document.body.classList.add('resting');
+  }
+
+  function startRest(label, sec) {
+    unlockAudio();
+    clearTimeout(timer.doneTimer);
+    timer.total = (sec || restCfg().sec) * 1000;
+    timer.end = Date.now() + timer.total;
+    showRest(label || 'Resting');
+    persistRest(label || 'Resting');
+    keepAwake(true);
+    clearInterval(timer.tick);
+    timer.tick = setInterval(updateRest, 250);
+    updateRest();
+  }
+
+  function updateRest() {
+    if (!timer.end) return;
+    const left = timer.end - Date.now();
+    if (left <= 0) { finishRest(); return; }
+    $('#rest-time').textContent = fmtClock(Math.ceil(left / 1000));
+    $('#rest-fill').style.width = `${Math.min(100, (left / timer.total) * 100)}%`;
+  }
+
+  function adjustRest(deltaSec) {
+    if (!timer.end) return;
+    timer.end += deltaSec * 1000;
+    timer.total = Math.max(1000, timer.total + deltaSec * 1000);
+    persistRest($('#rest-label').textContent);
+    updateRest();
+  }
+
+  function finishRest() {
+    clearInterval(timer.tick);
+    timer.end = 0;
+    persistRest();
+    $('#rest-time').textContent = '0:00';
+    $('#rest-fill').style.width = '0%';
+    $('#rest-label').textContent = 'Rest over. Next set!';
+    restBar.classList.add('done');
+    const c = restCfg();
+    if (c.sound) beep();
+    if (c.vibrate && navigator.vibrate) navigator.vibrate([300, 120, 300, 120, 500]);
+    keepAwake(false);
+    timer.doneTimer = setTimeout(stopRest, 8000);
+  }
+
+  function stopRest() {
+    clearInterval(timer.tick);
+    clearTimeout(timer.doneTimer);
+    timer.end = 0;
+    persistRest();
+    restBar.classList.add('hidden');
+    restBar.classList.remove('done');
+    document.body.classList.remove('resting');
+    keepAwake(false);
+  }
+
+  restBar.addEventListener('click', e => {
+    const b = e.target.closest('[data-rest]');
+    if (!b) { if (restBar.classList.contains('done')) stopRest(); return; }
+    const v = b.dataset.rest;
+    if (v === 'skip') stopRest();
+    else adjustRest(+v);
+  });
+  $('#start-rest').addEventListener('click', () => startRest('Resting'));
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    updateRest();                // catch up straight away when coming back to the app
+    if (timer.end) keepAwake(true); // the screen lock is dropped when the page is hidden
+  });
+
+  function resumeRest() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(REST_KEY));
+      if (!saved || !(saved.end > Date.now())) { sessionStorage.removeItem(REST_KEY); return; }
+      timer.end = saved.end;
+      timer.total = saved.total;
+      showRest(saved.label || 'Resting');
+      timer.tick = setInterval(updateRest, 250);
+      updateRest();
+      keepAwake(true);
+      // After a reload the browser blocks sound until the next tap, so get it ready then.
+      document.addEventListener('pointerdown', unlockAudio, { once: true });
+    } catch (e) { /* ignore */ }
+  }
+
+  // Settings card (saved per profile as soon as something changes)
+  const rf = $('#rest-form');
+  rf.sec.innerHTML = REST_OPTIONS.map(s => `<option value="${s}">${fmtRestOpt(s)}</option>`).join('');
+  function renderRestSettings() {
+    const c = restCfg();
+    rf.sec.value = String(c.sec);
+    rf.sound.checked = c.sound;
+    rf.vibrate.checked = c.vibrate;
+    rf.wake.checked = c.wake;
+  }
+  rf.addEventListener('change', () => {
+    state.settings.rest = { sec: +rf.sec.value, sound: rf.sound.checked, vibrate: rf.vibrate.checked, wake: rf.wake.checked };
+    save();
+    toast('Rest timer settings saved');
+  });
+  rf.addEventListener('submit', e => e.preventDefault());
+  $('#rest-test').addEventListener('click', () => {
+    unlockAudio();
+    if (restCfg().sound) beep();
+    if (restCfg().vibrate && navigator.vibrate) navigator.vibrate([300, 120, 300]);
   });
 
   // ---------- Backup / export ----------
@@ -1372,6 +1553,7 @@
   });
 
   // ---------- Boot ----------
+  resumeRest();
   renderMeasureFields();
   resetWeightForm();
   resetMeasureForm();
