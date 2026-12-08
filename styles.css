@@ -11,7 +11,9 @@
   --danger: #ef4444;
   --good: #4ade80;
   --bad: #f87171;
-  --radius: 14px;
+  --radius: 6px;     /* cards, dialogs */
+  --r: 4px;          /* buttons, inputs, tiles */
+  --r-sm: 3px;       /* small items */
   color-scheme: dark;
 }
 
@@ -67,8 +69,8 @@ main { max-width: 860px; margin: 0 auto; padding: 1rem; }
 .stat .label { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
 .stat .value { font-size: 1.6rem; font-weight: 700; margin-top: .15rem; font-variant-numeric: tabular-nums; }
 .stat .sub { color: var(--muted); font-size: .85rem; }
-.progress { height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; margin-top: .45rem; }
-.progress > div { height: 100%; background: var(--accent); border-radius: 99px; }
+.progress { height: 8px; background: var(--panel-2); border-radius: var(--r-sm); overflow: hidden; margin-top: .45rem; }
+.progress > div { height: 100%; background: var(--accent); border-radius: var(--r-sm); }
 
 .up { color: var(--bad); }
 .down { color: var(--good); }
@@ -79,7 +81,7 @@ main { max-width: 860px; margin: 0 auto; padding: 1rem; }
 input, select {
   font: inherit; color: var(--text);
   background: var(--panel-2); border: 1px solid var(--line);
-  border-radius: 10px; padding: .6rem .7rem; min-width: 0; width: 100%;
+  border-radius: var(--r); padding: .6rem .7rem; min-width: 0; width: 100%;
 }
 .row select, .seg select { width: auto; }
 input:focus, select:focus { outline: 2px solid var(--accent-2); outline-offset: 1px; }
@@ -99,7 +101,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-2); outline-offset: 
 .btn {
   font: inherit; font-weight: 600; cursor: pointer;
   background: var(--panel-2); color: var(--text);
-  border: 1px solid var(--line); border-radius: 10px;
+  border: 1px solid var(--line); border-radius: var(--r);
   padding: .6rem 1rem; display: inline-flex; align-items: center; justify-content: center;
 }
 .btn:hover { border-color: var(--muted); }
@@ -109,8 +111,8 @@ input:focus, select:focus { outline: 2px solid var(--accent-2); outline-offset: 
 .btn.file { margin: 0; color: var(--text); font-size: 1rem; }
 
 /* Segmented control */
-.seg { display: inline-flex; background: var(--panel-2); border-radius: 10px; padding: 3px; }
-.seg button { background: none; border: 0; color: var(--muted); font: inherit; font-size: .85rem; font-weight: 600; padding: .3rem .6rem; border-radius: 8px; cursor: pointer; }
+.seg { display: inline-flex; background: var(--panel-2); border-radius: var(--r); padding: 3px; }
+.seg button { background: none; border: 0; color: var(--muted); font: inherit; font-size: .85rem; font-weight: 600; padding: .3rem .6rem; border-radius: var(--r-sm); cursor: pointer; }
 .seg button.on { background: var(--line); color: var(--text); }
 
 /* Charts */
@@ -142,7 +144,7 @@ th { color: var(--muted); font-weight: 600; border-top: 0; }
 td.actions { text-align: right; }
 
 .mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; }
-.mcell { background: var(--panel-2); border-radius: 10px; padding: .6rem .75rem; }
+.mcell { background: var(--panel-2); border-radius: var(--r); padding: .6rem .75rem; }
 .mcell .label { color: var(--muted); font-size: .8rem; }
 .mcell .value { font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
 .mcell .delta { font-size: .8rem; }
@@ -152,21 +154,21 @@ td.actions { text-align: right; }
   position: fixed; left: 50%; bottom: calc(1.25rem + env(safe-area-inset-bottom));
   transform: translateX(-50%) translateY(150%);
   background: var(--text); color: var(--bg); font-weight: 600;
-  padding: .65rem 1.1rem; border-radius: 99px; transition: transform .25s ease; z-index: 50;
+  padding: .65rem 1.1rem; border-radius: var(--r); transition: transform .25s ease; z-index: 50;
 }
 .toast.show { transform: translateX(-50%) translateY(0); }
 
 /* Workouts */
-.ex { background: var(--panel-2); border-radius: 12px; padding: .75rem; margin-bottom: .75rem; border-left: 3px solid var(--accent); }
+.ex { background: var(--panel-2); border-radius: var(--r); padding: .75rem; margin-bottom: .75rem; border-left: 3px solid var(--accent); }
 .ex.cardio { border-left-color: var(--accent-2); }
 .ex-tag { display: block; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); margin-bottom: .4rem; }
 .ex.cardio .ex-tag { color: var(--accent-2); }
 .cardio-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .cardio-row label { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; color: var(--muted); margin: 0; }
 .cardio-row input { background: var(--panel); text-align: center; padding: .5rem .4rem; }
-.dot-cardio { display: inline-block; width: 8px; height: 8px; border-radius: 99px; background: var(--accent-2); margin-right: .4rem; vertical-align: middle; }
+.dot-cardio { display: inline-block; width: 8px; height: 8px; border-radius: var(--r-sm); background: var(--accent-2); margin-right: .4rem; vertical-align: middle; }
 .ex-head { display: flex; gap: .5rem; align-items: center; }
-.ex-num { background: var(--line); color: var(--text); font-weight: 700; font-size: .85rem; width: 1.7rem; height: 1.7rem; border-radius: 99px; display: grid; place-items: center; flex-shrink: 0; }
+.ex-num { background: var(--line); color: var(--text); font-weight: 700; font-size: .85rem; width: 1.7rem; height: 1.7rem; border-radius: var(--r); display: grid; place-items: center; flex-shrink: 0; }
 .ex-name { flex: 1; font-weight: 600; background: var(--panel); }
 .ex-last { color: var(--accent-2); font-size: .82rem; min-height: .5rem; margin: .35rem 0 .4rem 2.2rem; }
 .set-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 1fr) 2.4rem; gap: .4rem; align-items: center; margin-bottom: .4rem; }
@@ -191,23 +193,23 @@ td.actions { text-align: right; }
 .profile-btn {
   display: inline-flex; align-items: center; gap: .4rem; max-width: 55vw;
   font: inherit; font-weight: 600; color: var(--text); cursor: pointer;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: .25rem .7rem .25rem .3rem;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: .25rem .7rem .25rem .3rem;
 }
 .profile-btn:hover { border-color: var(--muted); }
 .pb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caret { color: var(--muted); font-size: .8rem; }
 .avatar {
   display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; flex-shrink: 0;
-  background: var(--panel-2); border-radius: 99px; font-size: 1.05rem; line-height: 1;
+  background: var(--panel-2); border-radius: var(--r); font-size: 1.05rem; line-height: 1;
 }
 .profile-menu {
   position: absolute; right: 0; top: calc(100% + .4rem); z-index: 30; min-width: 220px; max-width: 80vw;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .35rem;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: .35rem;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
 }
 .pm-item {
   display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left;
-  background: none; border: 0; color: var(--text); font: inherit; padding: .5rem .55rem; border-radius: 8px; cursor: pointer;
+  background: none; border: 0; color: var(--text); font: inherit; padding: .5rem .55rem; border-radius: var(--r-sm); cursor: pointer;
 }
 .pm-item:hover, .pm-item.on { background: var(--panel-2); }
 .pm-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -223,7 +225,7 @@ td.actions { text-align: right; }
 .av input { position: absolute; opacity: 0; pointer-events: none; }
 .av span {
   display: grid; place-items: center; width: 2.6rem; height: 2.6rem; font-size: 1.3rem;
-  background: var(--panel-2); border: 2px solid transparent; border-radius: 12px;
+  background: var(--panel-2); border: 2px solid transparent; border-radius: var(--r);
 }
 .av input:checked + span { border-color: var(--accent); background: var(--line); }
 .av input:focus-visible + span { outline: 2px solid var(--accent-2); outline-offset: 1px; }
