@@ -1,0 +1,22 @@
+# FitTrack
+
+A free, private tracker for your weight and body measurements. It needs no account, no server and no subscription. Everything is saved in your own browser on your own device.
+
+## Features
+
+- **Weight log**: one entry per day, with optional notes. Charts show your raw weigh-ins plus a 7-day average, so day-to-day swings matter less.
+- **Body measurements**: neck, shoulders, chest, waist, belly, hips, arms, forearm, thighs, calf and body-fat %. Fill in only what you measured.
+- **Overview**: current weight, total change, change over the last 30 days with a per-week rate, progress toward your goal, BMI and waist-to-height ratio.
+- **Goals**: works for losing or gaining weight. Green always means "towards your goal".
+- **Units**: kg or lb, cm or in. You can switch any time without losing precision, because values are stored in metric.
+- **Backups**: download a `.json` backup and restore it on another device, or export a `.csv` to open in Excel or Google Sheets.
+- **Works offline** and can be installed to your phone's home screen (PWA).
+
+## How to use it
+
+It's a plain static website: `index.html`, `styles.css` and `app.js`. There's no build step.
+
+- **On a computer:** open `index.html` in your browser. For offline/install support, serve the folder instead, for example with `python3 -m http.server`, then open http://localhost:8000.
+- **On your phone:** host the folder anywhere that serves static files. Free options include GitHub Pages, Netlify and Cloudflare Pages. Open the link, then choose **Add to Home Screen**.
+
+> Your data lives in the browser you use. Clearing that browser's site data deletes it, so use **Settings → Download backup** now and then.

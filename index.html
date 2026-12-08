@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="description" content="A free, private body measurement and weight tracker. Your data stays on your device.">
+  <title>FitTrack</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="icon.svg" alt="" width="28" height="28"> FitTrack</div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="dashboard" role="tab">Overview</button>
+      <button class="tab" data-view="weight" role="tab">Weight</button>
+      <button class="tab" data-view="measure" role="tab">Measurements</button>
+      <button class="tab" data-view="settings" role="tab">Settings</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- OVERVIEW -->
+    <section id="view-dashboard" class="view active">
+      <div id="welcome" class="card welcome hidden">
+        <h2>Welcome 👋</h2>
+        <p>Start by logging your weight and your body measurements. Set your height and goal weight in <a href="#" data-goto="settings">Settings</a> to see your BMI and goal progress.</p>
+        <div class="row">
+          <button class="btn primary" data-goto="weight">Log weight</button>
+          <button class="btn" data-goto="measure">Log measurements</button>
+        </div>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="card">
+        <div class="card-head">
+          <h3>Weight trend</h3>
+          <div class="seg" data-range-for="dash">
+            <button data-range="30">1M</button><button data-range="90" class="on">3M</button><button data-range="365">1Y</button><button data-range="0">All</button>
+          </div>
+        </div>
+        <div id="dash-chart" class="chart"></div>
+      </div>
+      <div class="card">
+        <h3>Latest measurements</h3>
+        <div id="dash-measure"></div>
+      </div>
+    </section>
+
+    <!-- WEIGHT -->
+    <section id="view-weight" class="view">
+      <form id="weight-form" class="card form" autocomplete="off">
+        <h3 id="weight-form-title">Log weight</h3>
+        <div class="grid2">
+          <label><span>Date</span><input type="date" name="date" required></label>
+          <label><span>Weight (<span class="u-weight">kg</span>)</span><input type="number" name="weight" step="0.1" min="1" inputmode="decimal" required></label>
+        </div>
+        <label>Note (optional)<input type="text" name="note" maxlength="140" placeholder="e.g. morning, after workout"></label>
+        <div class="row">
+          <button class="btn primary" type="submit">Save</button>
+          <button class="btn hidden" type="button" data-cancel>Cancel edit</button>
+        </div>
+        <p class="hint">One entry per day. Saving on a date that already has an entry replaces it.</p>
+      </form>
+      <div class="card">
+        <div class="card-head">
+          <h3>Progress</h3>
+          <div class="seg" data-range-for="weight">
+            <button data-range="30">1M</button><button data-range="90" class="on">3M</button><button data-range="365">1Y</button><button data-range="0">All</button>
+          </div>
+        </div>
+        <div id="weight-chart" class="chart"></div>
+        <p class="legend"><span class="sw sw-a"></span>Weight <span class="sw sw-b"></span>7‑day average <span class="sw sw-goal"></span>Goal</p>
+      </div>
+      <div class="card">
+        <h3>History</h3>
+        <div id="weight-list"></div>
+      </div>
+    </section>
+
+    <!-- MEASUREMENTS -->
+    <section id="view-measure" class="view">
+      <form id="measure-form" class="card form" autocomplete="off">
+        <h3 id="measure-form-title">Log measurements</h3>
+        <label class="date-only">Date<input type="date" name="date" required></label>
+        <p class="hint">Fill in only what you measured. Measure at the same time of day, with a relaxed body and the tape snug but not tight.</p>
+        <div class="grid3" id="measure-fields"></div>
+        <label>Note (optional)<input type="text" name="note" maxlength="140"></label>
+        <div class="row">
+          <button class="btn primary" type="submit">Save</button>
+          <button class="btn hidden" type="button" data-cancel>Cancel edit</button>
+        </div>
+      </form>
+      <div class="card">
+        <div class="card-head">
+          <h3>Progress</h3>
+          <div class="row tight">
+            <select id="measure-site" aria-label="Measurement to chart"></select>
+            <div class="seg" data-range-for="measure">
+              <button data-range="90">3M</button><button data-range="365">1Y</button><button data-range="0" class="on">All</button>
+            </div>
+          </div>
+        </div>
+        <div id="measure-chart" class="chart"></div>
+      </div>
+      <div class="card">
+        <h3>History</h3>
+        <div id="measure-list" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view">
+      <form id="settings-form" class="card form" autocomplete="off">
+        <h3>Profile &amp; units</h3>
+        <div class="grid2">
+          <label>Weight unit
+            <select name="weightUnit"><option value="kg">Kilograms (kg)</option><option value="lb">Pounds (lb)</option></select>
+          </label>
+          <label>Length unit
+            <select name="lengthUnit"><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option></select>
+          </label>
+          <label><span>Height (<span class="u-length">cm</span>)</span><input type="number" name="height" step="0.1" min="0" inputmode="decimal" placeholder="for BMI"></label>
+          <label><span>Goal weight (<span class="u-weight">kg</span>)</span><input type="number" name="goal" step="0.1" min="0" inputmode="decimal" placeholder="optional"></label>
+        </div>
+        <div class="row"><button class="btn primary" type="submit">Save settings</button></div>
+      </form>
+      <div class="card">
+        <h3>Your data</h3>
+        <p class="hint">Everything is stored only in this browser on this device. Download a backup now and then, and use it to move your data to another phone or computer.</p>
+        <div class="row wrap">
+          <button class="btn" id="export-json">Download backup (.json)</button>
+          <button class="btn" id="export-csv">Export spreadsheet (.csv)</button>
+          <label class="btn file">Restore backup<input type="file" id="import-json" accept=".json,application/json" hidden></label>
+          <button class="btn danger" id="clear-all">Delete all data</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

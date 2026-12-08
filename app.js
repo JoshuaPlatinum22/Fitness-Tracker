@@ -1,0 +1,600 @@
+/* FitTrack — a free, private weight & body-measurement tracker.
+ * All data lives in this browser's localStorage. Values are stored in metric
+ * (kg, cm) and converted for display, so switching units never loses precision.
+ */
+(() => {
+  'use strict';
+
+  const STORE_KEY = 'fittrack.v1';
+  const KG_PER_LB = 0.45359237;
+  const CM_PER_IN = 2.54;
+
+  const SITES = [
+    { key: 'neck', label: 'Neck' },
+    { key: 'shoulders', label: 'Shoulders' },
+    { key: 'chest', label: 'Chest' },
+    { key: 'waist', label: 'Waist' },
+    { key: 'belly', label: 'Belly (navel)' },
+    { key: 'hips', label: 'Hips' },
+    { key: 'armL', label: 'Left arm' },
+    { key: 'armR', label: 'Right arm' },
+    { key: 'forearm', label: 'Forearm' },
+    { key: 'thighL', label: 'Left thigh' },
+    { key: 'thighR', label: 'Right thigh' },
+    { key: 'calf', label: 'Calf' },
+    { key: 'bodyFat', label: 'Body fat', pct: true },
+  ];
+  const SITE_BY_KEY = Object.fromEntries(SITES.map(s => [s.key, s]));
+
+  // ---------- State ----------
+  const defaultState = () => ({
+    settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null },
+    weights: [],       // { id, date: 'YYYY-MM-DD', kg, note }
+    measurements: [],  // { id, date, values: { site: cm | % }, note }
+  });
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return defaultState();
+      return normalize(JSON.parse(raw));
+    } catch (e) {
+      console.error('Could not read saved data', e);
+      return defaultState();
+    }
+  }
+
+  function normalize(data) {
+    const base = defaultState();
+    if (!data || typeof data !== 'object') throw new Error('Not a FitTrack backup');
+    const s = Object.assign(base.settings, data.settings || {});
+    const safeId = id => (typeof id === 'string' && /^[a-z0-9]{1,40}$/i.test(id) ? id : uid());
+    const isDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+    const weights = (Array.isArray(data.weights) ? data.weights : [])
+      .filter(w => w && isDate(w.date) && Number.isFinite(+w.kg) && +w.kg > 0)
+      .map(w => ({ id: safeId(w.id), date: w.date, kg: +w.kg, note: String(w.note || '') }));
+    const measurements = (Array.isArray(data.measurements) ? data.measurements : [])
+      .filter(m => m && isDate(m.date) && m.values && typeof m.values === 'object')
+      .map(m => {
+        const values = {};
+        for (const [k, v] of Object.entries(m.values)) {
+          if (SITE_BY_KEY[k] && Number.isFinite(+v) && +v > 0) values[k] = +v;
+        }
+        return { id: safeId(m.id), date: m.date, values, note: String(m.note || '') };
+      })
+      .filter(m => Object.keys(m.values).length);
+    return { settings: s, weights: sortByDate(weights), measurements: sortByDate(measurements) };
+  }
+
+  let state = load();
+  const ui = { ranges: { dash: 90, weight: 90, measure: 0 }, site: 'waist', editWeight: null, editMeasure: null };
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    } catch (e) {
+      toast('Could not save — storage may be full or blocked');
+    }
+  }
+
+  // ---------- Helpers ----------
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function sortByDate(arr) { return arr.sort((a, b) => a.date.localeCompare(b.date)); }
+  function todayStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function parseDate(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+  function fmtDate(s, opts = { day: 'numeric', month: 'short', year: 'numeric' }) {
+    return parseDate(s).toLocaleDateString(undefined, opts);
+  }
+  function daysBetween(a, b) { return Math.round((parseDate(b) - parseDate(a)) / 86400000); }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  // Units
+  const wU = () => state.settings.weightUnit;
+  const lU = () => state.settings.lengthUnit;
+  const toW = kg => (wU() === 'lb' ? kg / KG_PER_LB : kg);
+  const fromW = v => (wU() === 'lb' ? v * KG_PER_LB : v);
+  const toL = cm => (lU() === 'in' ? cm / CM_PER_IN : cm);
+  const fromL = v => (lU() === 'in' ? v * CM_PER_IN : v);
+  const round1 = n => Math.round(n * 10) / 10;
+  const fmt1 = n => round1(n).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const fmtW = kg => `${fmt1(toW(kg))} ${wU()}`;
+  const siteToDisplay = (key, v) => (SITE_BY_KEY[key].pct ? v : toL(v));
+  const siteFromDisplay = (key, v) => (SITE_BY_KEY[key].pct ? v : fromL(v));
+  const siteUnit = key => (SITE_BY_KEY[key].pct ? '%' : lU());
+
+  function deltaHtml(diff, unit, lowerIsGood = true) {
+    const r = round1(diff);
+    if (r === 0) return `<span class="flat">±0 ${unit}</span>`;
+    const cls = (r < 0) === lowerIsGood ? 'down' : 'up';
+    return `<span class="${cls}">${r > 0 ? '+' : '−'}${fmt1(Math.abs(r))} ${unit}</span>`;
+  }
+
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  function inRange(list, days) {
+    if (!days) return list;
+    const cutoff = new Date();
+    cutoff.setHours(0, 0, 0, 0);
+    cutoff.setDate(cutoff.getDate() - days);
+    return list.filter(x => parseDate(x.date) >= cutoff);
+  }
+
+  // 7-day trailing average (by calendar time, not entry count)
+  function movingAvg(points, windowDays = 7) {
+    return points.map((p, i) => {
+      let sum = 0, n = 0;
+      for (let j = i; j >= 0 && (p.t - points[j].t) / 86400000 < windowDays; j--) { sum += points[j].v; n++; }
+      return { t: p.t, v: sum / n };
+    });
+  }
+
+  // ---------- Chart (dependency-free SVG) ----------
+  function lineChart(el, series, { goal = null, unit = '' } = {}) {
+    const all = series.flatMap(s => s.points);
+    if (all.length < 1) { el.innerHTML = '<div class="empty">No entries in this period yet.</div>'; return; }
+    // Draw at the element's real pixel width so text stays readable on phones.
+    const W = Math.max(300, Math.round(el.clientWidth || 640)), H = Math.round(Math.min(280, Math.max(200, W * 0.5)));
+    const pl = 44, pr = 12, pt = 14, pb = 28;
+    const ts = all.map(p => p.t);
+    let t0 = Math.min(...ts), t1 = Math.max(...ts);
+    if (t0 === t1) { t0 -= 86400000 * 3; t1 += 86400000 * 3; }
+    const vs = all.map(p => p.v).concat(goal != null ? [goal] : []);
+    let v0 = Math.min(...vs), v1 = Math.max(...vs);
+    const pad = Math.max((v1 - v0) * 0.12, 0.5);
+    v0 -= pad; v1 += pad;
+    const x = t => pl + ((t - t0) / (t1 - t0)) * (W - pl - pr);
+    const y = v => pt + (1 - (v - v0) / (v1 - v0)) * (H - pt - pb);
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress chart">`;
+    // grid + y labels
+    for (let i = 0; i <= 4; i++) {
+      const v = v0 + ((v1 - v0) * i) / 4, yy = y(v);
+      svg += `<line x1="${pl}" x2="${W - pr}" y1="${yy}" y2="${yy}" stroke="#334155" stroke-width="1"/>`;
+      svg += `<text x="${pl - 6}" y="${yy + 4}" fill="#94a3b8" font-size="12" text-anchor="end">${fmt1(v)}</text>`;
+    }
+    // x labels
+    const xl = [t0, (t0 + t1) / 2, t1];
+    xl.forEach((t, i) => {
+      const anchor = i === 0 ? 'start' : i === 2 ? 'end' : 'middle';
+      const label = new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      svg += `<text x="${x(t)}" y="${H - 8}" fill="#94a3b8" font-size="12" text-anchor="${anchor}">${label}</text>`;
+    });
+    if (goal != null) {
+      svg += `<line x1="${pl}" x2="${W - pr}" y1="${y(goal)}" y2="${y(goal)}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+      svg += `<text x="${W - pr - 4}" y="${y(goal) - 5}" fill="#f59e0b" font-size="12" text-anchor="end">Goal ${fmt1(goal)}</text>`;
+    }
+    for (const s of series) {
+      if (!s.points.length) continue;
+      const d = s.points.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+      svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''}/>`;
+      if (s.dots && s.points.length <= 120) {
+        for (const p of s.points) {
+          const label = `${new Date(p.t).toLocaleDateString()}: ${fmt1(p.v)} ${unit}`;
+          svg += `<circle cx="${x(p.t).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.5" fill="${s.color}"><title>${esc(label)}</title></circle>`;
+        }
+      }
+    }
+    el.innerHTML = svg + '</svg>';
+  }
+
+  function renderWeightChart(el, days) {
+    const list = inRange(state.weights, days);
+    const pts = list.map(w => ({ t: parseDate(w.date).getTime(), v: toW(w.kg) }));
+    // compute the average over full history so the first points in a range are still accurate
+    const allPts = state.weights.map(w => ({ t: parseDate(w.date).getTime(), v: toW(w.kg) }));
+    const avgAll = movingAvg(allPts);
+    const tMin = pts.length ? pts[0].t : Infinity;
+    const avg = avgAll.filter(p => p.t >= tMin);
+    const goal = state.settings.goalKg ? toW(state.settings.goalKg) : null;
+    lineChart(el, [
+      { points: pts, color: '#38bdf8', dots: true, width: 1.5 },
+      { points: pts.length > 2 ? avg : [], color: '#22c55e', width: 3 },
+    ], { goal, unit: wU() });
+  }
+
+  // ---------- Rendering ----------
+  function renderUnits() {
+    $$('.u-weight').forEach(e => (e.textContent = wU()));
+    $$('.u-length').forEach(e => (e.textContent = lU()));
+  }
+
+  function renderStats() {
+    const W = state.weights, s = state.settings;
+    const cards = [];
+    $('#welcome').classList.toggle('hidden', W.length > 0 || state.measurements.length > 0);
+    if (W.length) {
+      const first = W[0], last = W[W.length - 1];
+      cards.push(`<div class="stat"><div class="label">Current weight</div><div class="value">${fmtW(last.kg)}</div><div class="sub">${fmtDate(last.date)}</div></div>`);
+      if (W.length > 1) {
+        cards.push(`<div class="stat"><div class="label">Total change</div><div class="value">${deltaHtml(toW(last.kg - first.kg), wU(), lowerIsGoodForGoal())}</div><div class="sub">since ${fmtDate(first.date)}</div></div>`);
+        // change over the last ~30 days
+        const ref = [...W].reverse().find(w => daysBetween(w.date, last.date) >= 28) || null;
+        if (ref) {
+          const weeks = daysBetween(ref.date, last.date) / 7;
+          const perWeek = toW(last.kg - ref.kg) / weeks;
+          cards.push(`<div class="stat"><div class="label">Last ~30 days</div><div class="value">${deltaHtml(toW(last.kg - ref.kg), wU(), lowerIsGoodForGoal())}</div><div class="sub">${perWeek >= 0 ? '+' : '−'}${fmt1(Math.abs(perWeek))} ${wU()}/week</div></div>`);
+        }
+      }
+      if (s.goalKg) {
+        const start = first.kg, goal = s.goalKg, cur = last.kg;
+        const total = Math.abs(start - goal);
+        const done = total > 0 ? Math.min(Math.max((start - cur) / (start - goal), 0), 1) : 1;
+        const left = Math.abs(cur - goal);
+        const reached = (start >= goal && cur <= goal) || (start < goal && cur >= goal);
+        cards.push(`<div class="stat"><div class="label">Goal ${fmtW(goal)}</div><div class="value">${reached ? '🎉 Reached' : fmtW(left)}</div><div class="sub">${reached ? 'Nice work!' : 'to go'} · ${Math.round(done * 100)}%</div><div class="progress"><div style="width:${done * 100}%"></div></div></div>`);
+      }
+      if (s.heightCm) {
+        const bmi = last.kg / Math.pow(s.heightCm / 100, 2);
+        const cat = bmi < 18.5 ? 'Underweight' : bmi < 25 ? 'Healthy range' : bmi < 30 ? 'Overweight' : 'Obese range';
+        cards.push(`<div class="stat"><div class="label">BMI</div><div class="value">${fmt1(bmi)}</div><div class="sub">${cat}</div></div>`);
+      }
+    }
+    const lastM = state.measurements[state.measurements.length - 1];
+    if (lastM && lastM.values.waist && s.heightCm) {
+      const ratio = lastM.values.waist / s.heightCm;
+      cards.push(`<div class="stat"><div class="label">Waist ÷ height</div><div class="value">${ratio.toFixed(2)}</div><div class="sub">${ratio < 0.5 ? 'Under 0.5 — good' : 'Aim for under 0.5'}</div></div>`);
+    }
+    $('#stats').innerHTML = cards.join('');
+  }
+
+  // If the goal is above the starting weight (bulking), gaining is "good".
+  function lowerIsGoodForGoal() {
+    const g = state.settings.goalKg, W = state.weights;
+    if (!g || !W.length) return true;
+    return g <= W[0].kg;
+  }
+
+  // Latest value for each site, and its change vs. the first time it was measured
+  function siteSummary() {
+    const out = [];
+    for (const site of SITES) {
+      const hist = state.measurements.filter(m => m.values[site.key] != null);
+      if (!hist.length) continue;
+      const first = hist[0], last = hist[hist.length - 1];
+      out.push({ site, first: first.values[site.key], last: last.values[site.key], lastDate: last.date, n: hist.length });
+    }
+    return out;
+  }
+
+  function renderDashMeasure() {
+    const rows = siteSummary();
+    if (!rows.length) { $('#dash-measure').innerHTML = '<p class="empty-msg">No measurements logged yet.</p>'; return; }
+    $('#dash-measure').innerHTML = '<div class="mgrid">' + rows.map(r => {
+      const u = siteUnit(r.site.key);
+      const delta = r.n > 1 ? deltaHtml(siteToDisplay(r.site.key, r.last - r.first), u) + ' since start' : '<span class="flat">first entry</span>';
+      return `<div class="mcell"><div class="label">${esc(r.site.label)}</div><div class="value">${fmt1(siteToDisplay(r.site.key, r.last))} ${u}</div><div class="delta">${delta}</div></div>`;
+    }).join('') + '</div>';
+  }
+
+  function renderWeightList() {
+    const W = state.weights;
+    if (!W.length) { $('#weight-list').innerHTML = '<p class="empty-msg">No weigh-ins yet.</p>'; return; }
+    const items = [];
+    for (let i = W.length - 1; i >= 0; i--) {
+      const w = W[i], prev = W[i - 1];
+      items.push(`<li>
+        <span class="date">${fmtDate(w.date)}</span>
+        <span class="val">${fmtW(w.kg)}</span>
+        <span class="delta">${prev ? deltaHtml(toW(w.kg - prev.kg), wU(), lowerIsGoodForGoal()) : ''}</span>
+        <span class="note">${esc(w.note)}</span>
+        <span class="actions">
+          <button class="btn small" data-edit-weight="${w.id}" aria-label="Edit">Edit</button>
+          <button class="btn small danger" data-del-weight="${w.id}" aria-label="Delete">✕</button>
+        </span></li>`);
+    }
+    $('#weight-list').innerHTML = `<ul class="entries">${items.join('')}</ul>`;
+  }
+
+  function renderMeasureFields() {
+    $('#measure-fields').innerHTML = SITES.map(s => `
+      <label><span>${esc(s.label)} (${siteUnit(s.key)})</span>
+        <input type="number" name="${s.key}" step="0.1" min="0" inputmode="decimal">
+      </label>`).join('');
+  }
+
+  function renderMeasureSelect() {
+    const used = new Set(state.measurements.flatMap(m => Object.keys(m.values)));
+    const opts = SITES.filter(s => used.has(s.key));
+    const sel = $('#measure-site');
+    if (!opts.length) { sel.innerHTML = '<option>—</option>'; sel.disabled = true; return; }
+    sel.disabled = false;
+    if (!used.has(ui.site)) ui.site = opts[0].key;
+    sel.innerHTML = opts.map(s => `<option value="${s.key}" ${s.key === ui.site ? 'selected' : ''}>${esc(s.label)}</option>`).join('');
+  }
+
+  function renderMeasureChart() {
+    const el = $('#measure-chart');
+    if (!state.measurements.length) { el.innerHTML = '<div class="empty">Log your first measurements to see a chart.</div>'; return; }
+    const key = ui.site;
+    const pts = inRange(state.measurements, ui.ranges.measure)
+      .filter(m => m.values[key] != null)
+      .map(m => ({ t: parseDate(m.date).getTime(), v: siteToDisplay(key, m.values[key]) }));
+    lineChart(el, [{ points: pts, color: '#22c55e', dots: true, width: 2.5 }], { unit: siteUnit(key) });
+  }
+
+  function renderMeasureList() {
+    const M = state.measurements;
+    if (!M.length) { $('#measure-list').innerHTML = '<p class="empty-msg">No measurements yet.</p>'; return; }
+    const used = SITES.filter(s => M.some(m => m.values[s.key] != null));
+    const head = `<tr><th>Date</th>${used.map(s => `<th>${esc(s.label)}<br><small>${siteUnit(s.key)}</small></th>`).join('')}<th></th></tr>`;
+    const body = [...M].reverse().map(m => `<tr>
+      <td>${fmtDate(m.date)}${m.note ? `<br><small class="flat">${esc(m.note)}</small>` : ''}</td>
+      ${used.map(s => `<td>${m.values[s.key] != null ? fmt1(siteToDisplay(s.key, m.values[s.key])) : '<span class="flat">—</span>'}</td>`).join('')}
+      <td class="actions"><button class="btn small" data-edit-measure="${m.id}">Edit</button> <button class="btn small danger" data-del-measure="${m.id}" aria-label="Delete">✕</button></td>
+    </tr>`).join('');
+    $('#measure-list').innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  }
+
+  function renderSettings() {
+    const f = $('#settings-form'), s = state.settings;
+    f.weightUnit.value = s.weightUnit;
+    f.lengthUnit.value = s.lengthUnit;
+    f.height.value = s.heightCm ? round1(toL(s.heightCm)) : '';
+    f.goal.value = s.goalKg ? round1(toW(s.goalKg)) : '';
+  }
+
+  function renderRanges() {
+    $$('[data-range-for]').forEach(seg => {
+      const which = seg.dataset.rangeFor;
+      $$('button', seg).forEach(b => b.classList.toggle('on', +b.dataset.range === ui.ranges[which]));
+    });
+  }
+
+  function renderAll() {
+    renderUnits();
+    renderStats();
+    renderWeightChart($('#dash-chart'), ui.ranges.dash);
+    renderDashMeasure();
+    renderWeightChart($('#weight-chart'), ui.ranges.weight);
+    renderWeightList();
+    renderMeasureSelect();
+    renderMeasureChart();
+    renderMeasureList();
+    renderRanges();
+  }
+
+  // ---------- Navigation ----------
+  function go(view) {
+    $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
+    $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
+    if (view === 'settings') renderSettings();
+    renderAll();
+    window.scrollTo({ top: 0 });
+    history.replaceState(null, '', `#${view}`);
+  }
+  $$('.tab').forEach(t => t.addEventListener('click', () => go(t.dataset.view)));
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-goto]');
+    if (g) { e.preventDefault(); go(g.dataset.goto); }
+  });
+
+  // ---------- Weight form ----------
+  const wf = $('#weight-form');
+  function resetWeightForm() {
+    ui.editWeight = null;
+    wf.reset();
+    wf.date.value = todayStr();
+    $('#weight-form-title').textContent = 'Log weight';
+    $('[data-cancel]', wf).classList.add('hidden');
+  }
+  wf.addEventListener('submit', e => {
+    e.preventDefault();
+    const date = wf.date.value, val = parseFloat(wf.weight.value);
+    if (!date || !(val > 0)) return;
+    const kg = fromW(val), note = wf.note.value.trim();
+    if (ui.editWeight) state.weights = state.weights.filter(w => w.id !== ui.editWeight);
+    const existing = state.weights.find(w => w.date === date);
+    if (existing) Object.assign(existing, { kg, note });
+    else state.weights.push({ id: uid(), date, kg, note });
+    sortByDate(state.weights);
+    save();
+    toast(existing ? 'Entry updated' : 'Weight saved');
+    resetWeightForm();
+    renderAll();
+  });
+  $('[data-cancel]', wf).addEventListener('click', resetWeightForm);
+
+  // ---------- Measurement form ----------
+  const mf = $('#measure-form');
+  function resetMeasureForm() {
+    ui.editMeasure = null;
+    mf.reset();
+    mf.date.value = todayStr();
+    $('#measure-form-title').textContent = 'Log measurements';
+    $('[data-cancel]', mf).classList.add('hidden');
+  }
+  mf.addEventListener('submit', e => {
+    e.preventDefault();
+    const date = mf.date.value;
+    const values = {};
+    for (const s of SITES) {
+      const v = parseFloat(mf[s.key].value);
+      if (v > 0) values[s.key] = siteFromDisplay(s.key, v);
+    }
+    if (!Object.keys(values).length) { toast('Enter at least one measurement'); return; }
+    const note = mf.note.value.trim();
+    if (ui.editMeasure) state.measurements = state.measurements.filter(m => m.id !== ui.editMeasure);
+    const existing = state.measurements.find(m => m.date === date);
+    if (existing) {
+      Object.assign(existing.values, values);
+      if (note) existing.note = note;
+    } else {
+      state.measurements.push({ id: uid(), date, values, note });
+    }
+    sortByDate(state.measurements);
+    save();
+    toast(existing ? 'Measurements merged into that day' : 'Measurements saved');
+    resetMeasureForm();
+    renderAll();
+  });
+  $('[data-cancel]', mf).addEventListener('click', resetMeasureForm);
+
+  // ---------- Edit / delete (delegated) ----------
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    if (d.editWeight) {
+      const w = state.weights.find(x => x.id === d.editWeight);
+      if (!w) return;
+      ui.editWeight = w.id;
+      wf.date.value = w.date;
+      wf.weight.value = round1(toW(w.kg));
+      wf.note.value = w.note;
+      $('#weight-form-title').textContent = `Edit ${fmtDate(w.date)}`;
+      $('[data-cancel]', wf).classList.remove('hidden');
+      wf.scrollIntoView({ behavior: 'smooth' });
+      wf.weight.focus({ preventScroll: true });
+    } else if (d.delWeight) {
+      if (!confirm('Delete this weigh-in?')) return;
+      state.weights = state.weights.filter(x => x.id !== d.delWeight);
+      save(); renderAll(); toast('Deleted');
+    } else if (d.editMeasure) {
+      const m = state.measurements.find(x => x.id === d.editMeasure);
+      if (!m) return;
+      ui.editMeasure = m.id;
+      mf.reset();
+      mf.date.value = m.date;
+      mf.note.value = m.note;
+      for (const s of SITES) mf[s.key].value = m.values[s.key] != null ? round1(siteToDisplay(s.key, m.values[s.key])) : '';
+      $('#measure-form-title').textContent = `Edit ${fmtDate(m.date)}`;
+      $('[data-cancel]', mf).classList.remove('hidden');
+      mf.scrollIntoView({ behavior: 'smooth' });
+    } else if (d.delMeasure) {
+      if (!confirm('Delete this set of measurements?')) return;
+      state.measurements = state.measurements.filter(x => x.id !== d.delMeasure);
+      save(); renderAll(); toast('Deleted');
+    } else if (d.range != null) {
+      const seg = b.closest('[data-range-for]');
+      ui.ranges[seg.dataset.rangeFor] = +d.range;
+      renderAll();
+    }
+  });
+
+  $('#measure-site').addEventListener('change', e => { ui.site = e.target.value; renderMeasureChart(); });
+
+  // ---------- Settings ----------
+  const sf = $('#settings-form');
+  sf.addEventListener('submit', e => {
+    e.preventDefault();
+    // The height/goal fields are always shown in the units selected in this form.
+    state.settings.weightUnit = sf.weightUnit.value;
+    state.settings.lengthUnit = sf.lengthUnit.value;
+    const h = parseFloat(sf.height.value), g = parseFloat(sf.goal.value);
+    state.settings.heightCm = h > 0 ? fromL(h) : null;
+    state.settings.goalKg = g > 0 ? fromW(g) : null;
+    save();
+    renderMeasureFields();
+    renderAll();
+    renderSettings();
+    toast('Settings saved');
+  });
+  // Re-label height/goal immediately when units are switched, converting the typed value.
+  sf.weightUnit.addEventListener('change', () => {
+    const v = parseFloat(sf.goal.value);
+    const kg = v > 0 ? fromW(v) : null;
+    $$('.u-weight', sf).forEach(e => (e.textContent = sf.weightUnit.value));
+    if (kg) sf.goal.value = round1(sf.weightUnit.value === 'lb' ? kg / KG_PER_LB : kg);
+  });
+  sf.lengthUnit.addEventListener('change', () => {
+    const v = parseFloat(sf.height.value);
+    const cm = v > 0 ? fromL(v) : null;
+    $$('.u-length', sf).forEach(e => (e.textContent = sf.lengthUnit.value));
+    if (cm) sf.height.value = round1(sf.lengthUnit.value === 'in' ? cm / CM_PER_IN : cm);
+  });
+
+  // ---------- Backup / export ----------
+  function download(name, text, type) {
+    const blob = new Blob([text], { type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  }
+
+  $('#export-json').addEventListener('click', () => {
+    download(`fittrack-backup-${todayStr()}.json`, JSON.stringify({ app: 'FitTrack', version: 1, exported: new Date().toISOString(), ...state }, null, 2), 'application/json');
+  });
+
+  $('#export-csv').addEventListener('click', () => {
+    const dates = [...new Set([...state.weights.map(w => w.date), ...state.measurements.map(m => m.date)])].sort();
+    const used = SITES.filter(s => state.measurements.some(m => m.values[s.key] != null));
+    const header = ['date', `weight_${wU()}`, ...used.map(s => `${s.key}_${siteUnit(s.key)}`), 'notes'];
+    const q = v => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const rows = dates.map(d => {
+      const w = state.weights.find(x => x.date === d);
+      const m = state.measurements.find(x => x.date === d);
+      const notes = [w && w.note, m && m.note].filter(Boolean).join(' / ');
+      return [d, w ? round1(toW(w.kg)) : '', ...used.map(s => (m && m.values[s.key] != null ? round1(siteToDisplay(s.key, m.values[s.key])) : '')), q(notes)].join(',');
+    });
+    download(`fittrack-${todayStr()}.csv`, [header.join(','), ...rows].join('\n'), 'text/csv');
+  });
+
+  $('#import-json').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const data = normalize(JSON.parse(await file.text()));
+      const n = data.weights.length + data.measurements.length;
+      if (!confirm(`Restore ${data.weights.length} weigh-ins and ${data.measurements.length} measurement entries? This replaces the data currently in this browser.`)) return;
+      state = data;
+      save();
+      renderMeasureFields();
+      renderAll();
+      renderSettings();
+      toast(`Restored ${n} entries`);
+    } catch (err) {
+      alert('That file could not be read as a FitTrack backup.');
+    }
+  });
+
+  $('#clear-all').addEventListener('click', () => {
+    if (!confirm('Delete ALL your weigh-ins, measurements and settings from this browser? Download a backup first if you might want them later.')) return;
+    if (!confirm('Are you sure? This cannot be undone.')) return;
+    state = defaultState();
+    save();
+    renderMeasureFields();
+    renderAll();
+    renderSettings();
+    toast('All data deleted');
+  });
+
+  // Charts are drawn at real pixel size, so redraw when the width changes.
+  let lastWidth = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth === lastWidth) return;
+    lastWidth = window.innerWidth;
+    clearTimeout(renderAll._t);
+    renderAll._t = setTimeout(renderAll, 150);
+  });
+
+  // ---------- Boot ----------
+  renderMeasureFields();
+  resetWeightForm();
+  resetMeasureForm();
+  renderAll();
+  const start = location.hash.slice(1);
+  if (['dashboard', 'weight', 'measure', 'settings'].includes(start)) go(start);
+
+  // Ask the browser to keep our storage, and enable offline use where supported.
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();
