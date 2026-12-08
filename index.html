@@ -18,6 +18,7 @@
       <button class="tab active" data-view="dashboard" role="tab">Overview</button>
       <button class="tab" data-view="weight" role="tab">Weight</button>
       <button class="tab" data-view="measure" role="tab">Measurements</button>
+      <button class="tab" data-view="workout" role="tab">Workouts</button>
       <button class="tab" data-view="settings" role="tab">Settings</button>
     </nav>
   </header>
@@ -27,10 +28,11 @@
     <section id="view-dashboard" class="view active">
       <div id="welcome" class="card welcome hidden">
         <h2>Welcome 👋</h2>
-        <p>Start by logging your weight and your body measurements. Set your height and goal weight in <a href="#" data-goto="settings">Settings</a> to see your BMI and goal progress.</p>
-        <div class="row">
+        <p>Start by logging your weight, your body measurements or a workout. Set your height and goal weight in <a href="#" data-goto="settings">Settings</a> to see your BMI and goal progress.</p>
+        <div class="row wrap">
           <button class="btn primary" data-goto="weight">Log weight</button>
           <button class="btn" data-goto="measure">Log measurements</button>
+          <button class="btn" data-goto="workout">Log workout</button>
         </div>
       </div>
       <div class="stats" id="stats"></div>
@@ -111,6 +113,44 @@
       </div>
     </section>
 
+    <!-- WORKOUTS -->
+    <section id="view-workout" class="view">
+      <form id="workout-form" class="card form" autocomplete="off" novalidate>
+        <h3 id="workout-form-title">Log workout</h3>
+        <div class="grid2">
+          <label><span>Date</span><input type="date" name="date" required></label>
+          <label><span>Workout name (optional)</span><input type="text" name="wname" maxlength="60" placeholder="e.g. Push day, Legs"></label>
+        </div>
+        <div id="ex-list"></div>
+        <p class="hint">Leave weight empty for bodyweight exercises (push-ups, pull-ups…). Empty sets are skipped.</p>
+        <button type="button" class="btn" id="add-ex">+ Add exercise</button>
+        <label class="mt"><span>Note (optional)</span><input type="text" name="note" maxlength="140" placeholder="e.g. felt strong, short on time"></label>
+        <div class="row">
+          <button class="btn primary" type="submit">Save workout</button>
+          <button class="btn hidden" type="button" data-cancel>Cancel</button>
+        </div>
+        <datalist id="ex-names"></datalist>
+      </form>
+      <div class="card">
+        <div class="card-head">
+          <h3>Exercise progress</h3>
+          <div class="row tight">
+            <select id="ex-select" aria-label="Exercise to chart"></select>
+            <div class="seg" data-range-for="workout">
+              <button data-range="90">3M</button><button data-range="365">1Y</button><button data-range="0" class="on">All</button>
+            </div>
+          </div>
+        </div>
+        <div id="ex-stats"></div>
+        <div id="ex-chart" class="chart"></div>
+        <p class="legend" id="ex-legend"></p>
+      </div>
+      <div class="card">
+        <h3>History</h3>
+        <div id="workout-list"></div>
+      </div>
+    </section>
+
     <!-- SETTINGS -->
     <section id="view-settings" class="view">
       <form id="settings-form" class="card form" autocomplete="off">
@@ -132,7 +172,8 @@
         <p class="hint">Everything is stored only in this browser on this device. Download a backup now and then, and use it to move your data to another phone or computer.</p>
         <div class="row wrap">
           <button class="btn" id="export-json">Download backup (.json)</button>
-          <button class="btn" id="export-csv">Export spreadsheet (.csv)</button>
+          <button class="btn" id="export-csv">Export body stats (.csv)</button>
+          <button class="btn" id="export-workouts-csv">Export workouts (.csv)</button>
           <label class="btn file">Restore backup<input type="file" id="import-json" accept=".json,application/json" hidden></label>
           <button class="btn danger" id="clear-all">Delete all data</button>
         </div>

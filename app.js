@@ -31,6 +31,7 @@
     settings: { weightUnit: 'kg', lengthUnit: 'cm', heightCm: null, goalKg: null },
     weights: [],       // { id, date: 'YYYY-MM-DD', kg, note }
     measurements: [],  // { id, date, values: { site: cm | % }, note }
+    workouts: [],      // { id, date, name, note, exercises: [{ name, sets: [{ reps, kg }] }] }
   });
 
   function load() {
@@ -63,7 +64,22 @@
         return { id: safeId(m.id), date: m.date, values, note: String(m.note || '') };
       })
       .filter(m => Object.keys(m.values).length);
-    return { settings: s, weights: sortByDate(weights), measurements: sortByDate(measurements) };
+    const workouts = (Array.isArray(data.workouts) ? data.workouts : [])
+      .filter(w => w && isDate(w.date) && Array.isArray(w.exercises))
+      .map(w => ({
+        id: safeId(w.id), date: w.date, name: String(w.name || '').slice(0, 60), note: String(w.note || ''),
+        exercises: w.exercises
+          .filter(e => e && typeof e.name === 'string' && e.name.trim() && Array.isArray(e.sets))
+          .map(e => ({
+            name: e.name.trim().slice(0, 60),
+            sets: e.sets
+              .filter(x => x && Number.isFinite(+x.reps) && +x.reps > 0)
+              .map(x => ({ reps: Math.round(+x.reps), kg: Number.isFinite(+x.kg) && +x.kg > 0 ? +x.kg : 0 })),
+          }))
+          .filter(e => e.sets.length),
+      }))
+      .filter(w => w.exercises.length);
+    return { settings: s, weights: sortByDate(weights), measurements: sortByDate(measurements), workouts: sortByDate(workouts) };
   }
 
   let state = load();
@@ -214,7 +230,7 @@
   function renderStats() {
     const W = state.weights, s = state.settings;
     const cards = [];
-    $('#welcome').classList.toggle('hidden', W.length > 0 || state.measurements.length > 0);
+    $('#welcome').classList.toggle('hidden', W.length > 0 || state.measurements.length > 0 || state.workouts.length > 0);
     if (W.length) {
       const first = W[0], last = W[W.length - 1];
       cards.push(`<div class="stat"><div class="label">Current weight</div><div class="value">${fmtW(last.kg)}</div><div class="sub">${fmtDate(last.date)}</div></div>`);
@@ -246,6 +262,10 @@
     if (lastM && lastM.values.waist && s.heightCm) {
       const ratio = lastM.values.waist / s.heightCm;
       cards.push(`<div class="stat"><div class="label">Waist ÷ height</div><div class="value">${ratio.toFixed(2)}</div><div class="sub">${ratio < 0.5 ? 'Under 0.5 — good' : 'Aim for under 0.5'}</div></div>`);
+    }
+    if (state.workouts.length) {
+      const week = inRange(state.workouts, 6).length, month = inRange(state.workouts, 29).length; // today + previous days
+      cards.push(`<div class="stat"><div class="label">Workouts, last 7 days</div><div class="value">${week}</div><div class="sub">${month} in the last 30 days</div></div>`);
     }
     $('#stats').innerHTML = cards.join('');
   }
@@ -363,6 +383,7 @@
     renderMeasureSelect();
     renderMeasureChart();
     renderMeasureList();
+    renderWorkouts();
     renderRanges();
   }
 
@@ -498,6 +519,7 @@
     state.settings.goalKg = g > 0 ? fromW(g) : null;
     save();
     renderMeasureFields();
+    renderDraft();
     renderAll();
     renderSettings();
     toast('Settings saved');
@@ -514,6 +536,280 @@
     const cm = v > 0 ? fromL(v) : null;
     $$('.u-length', sf).forEach(e => (e.textContent = sf.lengthUnit.value));
     if (cm) sf.height.value = round1(sf.lengthUnit.value === 'in' ? cm / CM_PER_IN : cm);
+  });
+
+  // ---------- Workouts ----------
+  // A workout: { id, date, name, note, exercises: [{ name, sets: [{ reps, kg }] }] }
+  // kg = 0 means a bodyweight set.
+  const EXERCISES = [
+    'Bench press', 'Incline bench press', 'Dumbbell bench press', 'Overhead press', 'Dumbbell shoulder press',
+    'Push-up', 'Dips', 'Chest fly', 'Pull-up', 'Chin-up', 'Lat pulldown', 'Barbell row', 'Dumbbell row',
+    'Seated cable row', 'Face pull', 'Lateral raise', 'Rear delt fly', 'Shrug', 'Squat', 'Front squat',
+    'Goblet squat', 'Deadlift', 'Romanian deadlift', 'Leg press', 'Lunge', 'Bulgarian split squat',
+    'Leg curl', 'Leg extension', 'Hip thrust', 'Calf raise', 'Bicep curl', 'Hammer curl',
+    'Tricep pushdown', 'Skull crusher', 'Overhead tricep extension', 'Crunch', 'Hanging leg raise',
+    'Russian twist', 'Kettlebell swing', 'Burpee',
+  ];
+  const exKey = n => n.trim().toLowerCase();
+  const blankSet = () => ({ reps: '', w: '' });
+  const blankExercise = () => ({ name: '', sets: [blankSet(), blankSet(), blankSet()] });
+  ui.draft = [blankExercise()];
+  ui.editWorkout = null;
+  ui.exercise = null;
+  ui.ranges.workout = 0;
+
+  // Epley estimate of a one-rep max
+  const e1rm = (kg, reps) => (reps === 1 ? kg : kg * (1 + reps / 30));
+
+  // "3 × 10 @ 50 kg, 1 × 8 @ 55 kg" — consecutive identical sets are grouped
+  function setsSummary(sets) {
+    const groups = [];
+    for (const s of sets) {
+      const g = groups[groups.length - 1];
+      if (g && g.reps === s.reps && g.kg === s.kg) g.n++;
+      else groups.push({ n: 1, reps: s.reps, kg: s.kg });
+    }
+    return groups.map(g => `${g.n} × ${g.reps}${g.kg ? ` @ ${fmtW(g.kg)}` : ''}`).join(', ');
+  }
+
+  // Every session of one exercise, oldest first: [{ date, sets, workoutId }]
+  function exerciseHistory(name) {
+    const k = exKey(name), out = [];
+    for (const w of state.workouts) {
+      for (const ex of w.exercises) if (exKey(ex.name) === k) out.push({ date: w.date, sets: ex.sets, workoutId: w.id });
+    }
+    return out;
+  }
+
+  // Distinct exercise names used, most recently used first
+  function usedExercises() {
+    const seen = new Map();
+    for (let i = state.workouts.length - 1; i >= 0; i--) {
+      for (const ex of state.workouts[i].exercises) if (!seen.has(exKey(ex.name))) seen.set(exKey(ex.name), ex.name);
+    }
+    return [...seen.values()];
+  }
+
+  function lastTimeHint(name) {
+    if (!name.trim()) return '';
+    const hist = exerciseHistory(name).filter(h => h.workoutId !== ui.editWorkout);
+    if (!hist.length) return '';
+    const last = hist[hist.length - 1];
+    return `Last time (${fmtDate(last.date, { day: 'numeric', month: 'short' })}): ${esc(setsSummary(last.sets))}`;
+  }
+
+  function renderDatalist() {
+    const names = [...new Map([...usedExercises(), ...EXERCISES].map(n => [exKey(n), n])).values()];
+    $('#ex-names').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  }
+
+  function renderDraft() {
+    $('#ex-list').innerHTML = ui.draft.map((ex, i) => `
+      <div class="ex" data-ex="${i}">
+        <div class="ex-head">
+          <span class="ex-num">${i + 1}</span>
+          <input class="ex-name" list="ex-names" data-f="name" maxlength="60" placeholder="Exercise, e.g. Bench press" value="${esc(ex.name)}" aria-label="Exercise name">
+          <button type="button" class="btn small danger" data-rm-ex aria-label="Remove exercise">✕</button>
+        </div>
+        <div class="ex-last">${lastTimeHint(ex.name)}</div>
+        <div class="set-row set-head"><span>Set</span><span>Reps</span><span>Weight (${wU()})</span><span></span></div>
+        ${ex.sets.map((s, j) => `
+          <div class="set-row" data-set="${j}">
+            <span class="set-n">${j + 1}</span>
+            <input type="number" data-f="reps" min="0" step="1" inputmode="numeric" placeholder="reps" value="${esc(s.reps)}" aria-label="Reps, set ${j + 1}">
+            <input type="number" data-f="w" min="0" step="0.5" inputmode="decimal" placeholder="—" value="${esc(s.w)}" aria-label="Weight, set ${j + 1}">
+            <button type="button" class="btn small" data-rm-set aria-label="Remove set ${j + 1}">−</button>
+          </div>`).join('')}
+        <button type="button" class="btn small" data-add-set>+ Add set</button>
+      </div>`).join('');
+  }
+
+  function renderWorkoutList() {
+    const W = state.workouts;
+    if (!W.length) { $('#workout-list').innerHTML = '<p class="empty-msg">No workouts logged yet.</p>'; return; }
+    $('#workout-list').innerHTML = [...W].reverse().map(w => {
+      const sets = w.exercises.reduce((n, e) => n + e.sets.length, 0);
+      const vol = w.exercises.reduce((v, e) => v + e.sets.reduce((a, s) => a + s.reps * s.kg, 0), 0);
+      return `<div class="wo">
+        <div class="wo-head">
+          <div><strong>${esc(w.name || 'Workout')}</strong> <span class="flat">· ${fmtDate(w.date)}</span></div>
+          <div class="actions">
+            <button class="btn small" data-repeat-workout="${w.id}" title="Start a new workout with these exercises">Repeat</button>
+            <button class="btn small" data-edit-workout="${w.id}">Edit</button>
+            <button class="btn small danger" data-del-workout="${w.id}" aria-label="Delete">✕</button>
+          </div>
+        </div>
+        <ul class="wo-ex">${w.exercises.map(e => `<li><span>${esc(e.name)}</span><span class="flat">${esc(setsSummary(e.sets))}</span></li>`).join('')}</ul>
+        <div class="wo-foot flat">${w.exercises.length} exercise${w.exercises.length === 1 ? '' : 's'} · ${sets} sets${vol ? ` · ${Math.round(toW(vol)).toLocaleString()} ${wU()} lifted` : ''}${w.note ? ` · ${esc(w.note)}` : ''}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderExerciseProgress() {
+    const names = usedExercises();
+    const sel = $('#ex-select');
+    if (!names.length) {
+      sel.innerHTML = '<option>—</option>'; sel.disabled = true;
+      $('#ex-stats').innerHTML = '';
+      $('#ex-chart').innerHTML = '<div class="empty">Log a workout to see your progress per exercise.</div>';
+      $('#ex-legend').textContent = '';
+      return;
+    }
+    sel.disabled = false;
+    if (!ui.exercise || !names.some(n => exKey(n) === exKey(ui.exercise))) ui.exercise = names[0];
+    sel.innerHTML = [...names].sort((a, b) => a.localeCompare(b))
+      .map(n => `<option value="${esc(n)}" ${exKey(n) === exKey(ui.exercise) ? 'selected' : ''}>${esc(n)}</option>`).join('');
+
+    const hist = exerciseHistory(ui.exercise);
+    const all = hist.flatMap(h => h.sets);
+    const weighted = all.some(s => s.kg > 0);
+    const cells = [`<div class="mcell"><div class="label">Sessions</div><div class="value">${hist.length}</div></div>`];
+    if (weighted) {
+      const heaviest = all.reduce((b, s) => (s.kg > b.kg || (s.kg === b.kg && s.reps > b.reps) ? s : b));
+      const best1rm = Math.max(...all.filter(s => s.kg > 0).map(s => e1rm(s.kg, s.reps)));
+      cells.push(`<div class="mcell"><div class="label">Heaviest set</div><div class="value">${fmtW(heaviest.kg)}</div><div class="delta flat">× ${heaviest.reps} reps</div></div>`);
+      cells.push(`<div class="mcell"><div class="label">Est. 1-rep max</div><div class="value">${fmtW(best1rm)}</div><div class="delta flat">from your best set</div></div>`);
+    }
+    const mostReps = Math.max(...all.map(s => s.reps));
+    cells.push(`<div class="mcell"><div class="label">Most reps in a set</div><div class="value">${mostReps}</div></div>`);
+    $('#ex-stats').innerHTML = `<div class="mgrid">${cells.join('')}</div>`;
+
+    const pts = inRange(hist, ui.ranges.workout).map(h => ({
+      t: parseDate(h.date).getTime(),
+      v: weighted ? toW(Math.max(...h.sets.map(s => s.kg))) : Math.max(...h.sets.map(s => s.reps)),
+    }));
+    lineChart($('#ex-chart'), [{ points: pts, color: '#22c55e', dots: true, width: 2.5 }], { unit: weighted ? wU() : 'reps' });
+    $('#ex-legend').textContent = weighted ? `Heaviest weight lifted each session (${wU()})` : 'Most reps in a set each session';
+  }
+
+  function renderWorkouts() {
+    renderDatalist();
+    renderWorkoutList();
+    renderExerciseProgress();
+  }
+
+  // Draft editing: typing updates the draft without re-rendering (keeps focus)
+  $('#ex-list').addEventListener('input', e => {
+    const exEl = e.target.closest('[data-ex]');
+    if (!exEl) return;
+    const ex = ui.draft[+exEl.dataset.ex], f = e.target.dataset.f;
+    if (f === 'name') {
+      ex.name = e.target.value;
+      $('.ex-last', exEl).innerHTML = lastTimeHint(ex.name);
+    } else if (f) {
+      ex.sets[+e.target.closest('[data-set]').dataset.set][f] = e.target.value;
+    }
+  });
+
+  $('#ex-list').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    const exEl = e.target.closest('[data-ex]');
+    if (!b || !exEl) return;
+    const i = +exEl.dataset.ex, ex = ui.draft[i];
+    if ('addSet' in b.dataset) {
+      // new set copies the previous one, since most sets repeat
+      const prev = ex.sets[ex.sets.length - 1];
+      ex.sets.push(prev ? { ...prev } : blankSet());
+      renderDraft();
+      const inputs = $$(`[data-ex="${i}"] [data-f="reps"]`);
+      inputs[inputs.length - 1].focus();
+    } else if ('rmSet' in b.dataset) {
+      ex.sets.splice(+b.closest('[data-set]').dataset.set, 1);
+      if (!ex.sets.length) ex.sets.push(blankSet());
+      renderDraft();
+    } else if ('rmEx' in b.dataset) {
+      ui.draft.splice(i, 1);
+      if (!ui.draft.length) ui.draft.push(blankExercise());
+      renderDraft();
+    }
+  });
+
+  $('#add-ex').addEventListener('click', () => {
+    ui.draft.push(blankExercise());
+    renderDraft();
+    const names = $$('#ex-list .ex-name');
+    names[names.length - 1].focus();
+  });
+
+  const wkf = $('#workout-form');
+  function resetWorkoutForm() {
+    ui.editWorkout = null;
+    ui.draft = [blankExercise()];
+    wkf.reset();
+    wkf.date.value = todayStr();
+    $('#workout-form-title').textContent = 'Log workout';
+    $('[data-cancel]', wkf).classList.add('hidden');
+    renderDraft();
+  }
+
+  function loadWorkoutIntoForm(w, editing) {
+    ui.editWorkout = editing ? w.id : null;
+    wkf.reset();
+    wkf.date.value = editing ? w.date : todayStr();
+    wkf.wname.value = w.name;
+    wkf.note.value = editing ? w.note : '';
+    ui.draft = w.exercises.map(e => ({
+      name: e.name,
+      sets: e.sets.map(s => ({ reps: String(s.reps), w: s.kg ? String(round1(toW(s.kg))) : '' })),
+    }));
+    $('#workout-form-title').textContent = editing ? `Edit workout · ${fmtDate(w.date)}` : `Repeat: ${w.name || 'workout'}`;
+    $('[data-cancel]', wkf).classList.remove('hidden');
+    renderDraft();
+    wkf.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  wkf.addEventListener('submit', e => {
+    e.preventDefault();
+    const exercises = ui.draft
+      .map(ex => ({
+        name: ex.name.trim().slice(0, 60),
+        sets: ex.sets
+          .map(s => ({ reps: Math.round(parseFloat(s.reps)), kg: parseFloat(s.w) > 0 ? fromW(parseFloat(s.w)) : 0 }))
+          .filter(s => s.reps > 0),
+      }))
+      .filter(ex => ex.name && ex.sets.length);
+    const unnamed = ui.draft.some(ex => !ex.name.trim() && ex.sets.some(s => parseFloat(s.reps) > 0));
+    if (unnamed) { toast('Give each exercise a name'); return; }
+    if (!exercises.length) { toast('Add an exercise with at least one set of reps'); return; }
+    const w = { date: wkf.date.value, name: wkf.wname.value.trim(), note: wkf.note.value.trim(), exercises };
+    const existing = ui.editWorkout && state.workouts.find(x => x.id === ui.editWorkout);
+    if (existing) Object.assign(existing, w);
+    else state.workouts.push({ id: uid(), ...w });
+    sortByDate(state.workouts);
+    ui.exercise = exercises[0].name;
+    save();
+    toast(existing ? 'Workout updated' : 'Workout saved 💪');
+    resetWorkoutForm();
+    renderAll();
+  });
+  $('[data-cancel]', wkf).addEventListener('click', resetWorkoutForm);
+
+  $('#workout-list').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    const find = id => state.workouts.find(x => x.id === id);
+    if (d.repeatWorkout && find(d.repeatWorkout)) loadWorkoutIntoForm(find(d.repeatWorkout), false);
+    else if (d.editWorkout && find(d.editWorkout)) loadWorkoutIntoForm(find(d.editWorkout), true);
+    else if (d.delWorkout) {
+      if (!confirm('Delete this workout?')) return;
+      state.workouts = state.workouts.filter(x => x.id !== d.delWorkout);
+      if (ui.editWorkout === d.delWorkout) resetWorkoutForm();
+      save(); renderAll(); toast('Deleted');
+    }
+  });
+
+  $('#ex-select').addEventListener('change', e => { ui.exercise = e.target.value; renderExerciseProgress(); });
+
+  $('#export-workouts-csv').addEventListener('click', () => {
+    const q = v => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const rows = [['date', 'workout', 'exercise', 'set', 'reps', `weight_${wU()}`, 'note'].join(',')];
+    for (const w of state.workouts) {
+      for (const ex of w.exercises) {
+        ex.sets.forEach((s, i) => rows.push([w.date, q(w.name), q(ex.name), i + 1, s.reps, s.kg ? round1(toW(s.kg)) : '', q(w.note)].join(',')));
+      }
+    }
+    download(`fittrack-workouts-${todayStr()}.csv`, rows.join('\n'), 'text/csv');
   });
 
   // ---------- Backup / export ----------
@@ -551,11 +847,12 @@
     if (!file) return;
     try {
       const data = normalize(JSON.parse(await file.text()));
-      const n = data.weights.length + data.measurements.length;
-      if (!confirm(`Restore ${data.weights.length} weigh-ins and ${data.measurements.length} measurement entries? This replaces the data currently in this browser.`)) return;
+      const n = data.weights.length + data.measurements.length + data.workouts.length;
+      if (!confirm(`Restore ${data.weights.length} weigh-ins, ${data.measurements.length} measurement entries and ${data.workouts.length} workouts? This replaces the data currently in this browser.`)) return;
       state = data;
       save();
       renderMeasureFields();
+      resetWorkoutForm();
       renderAll();
       renderSettings();
       toast(`Restored ${n} entries`);
@@ -565,11 +862,12 @@
   });
 
   $('#clear-all').addEventListener('click', () => {
-    if (!confirm('Delete ALL your weigh-ins, measurements and settings from this browser? Download a backup first if you might want them later.')) return;
+    if (!confirm('Delete ALL your weigh-ins, measurements, workouts and settings from this browser? Download a backup first if you might want them later.')) return;
     if (!confirm('Are you sure? This cannot be undone.')) return;
     state = defaultState();
     save();
     renderMeasureFields();
+    resetWorkoutForm();
     renderAll();
     renderSettings();
     toast('All data deleted');
@@ -588,9 +886,10 @@
   renderMeasureFields();
   resetWeightForm();
   resetMeasureForm();
+  resetWorkoutForm();
   renderAll();
   const start = location.hash.slice(1);
-  if (['dashboard', 'weight', 'measure', 'settings'].includes(start)) go(start);
+  if (['dashboard', 'weight', 'measure', 'workout', 'settings'].includes(start)) go(start);
 
   // Ask the browser to keep our storage, and enable offline use where supported.
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

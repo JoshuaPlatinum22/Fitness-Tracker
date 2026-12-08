@@ -88,7 +88,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-2); outline-offset: 
 .date-only { max-width: 260px; }
 @media (max-width: 560px) {
   .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tab { padding: .55rem .55rem; }
+  .tab { padding: .55rem .5rem; font-size: .92rem; }
   main { padding: .75rem; }
 }
 .row { display: flex; gap: .5rem; align-items: center; }
@@ -155,3 +155,25 @@ td.actions { text-align: right; }
   padding: .65rem 1.1rem; border-radius: 99px; transition: transform .25s ease; z-index: 50;
 }
 .toast.show { transform: translateX(-50%) translateY(0); }
+
+/* Workouts */
+.ex { background: var(--panel-2); border-radius: 12px; padding: .75rem; margin-bottom: .75rem; }
+.ex-head { display: flex; gap: .5rem; align-items: center; }
+.ex-num { background: var(--line); color: var(--text); font-weight: 700; font-size: .85rem; width: 1.7rem; height: 1.7rem; border-radius: 99px; display: grid; place-items: center; flex-shrink: 0; }
+.ex-name { flex: 1; font-weight: 600; background: var(--panel); }
+.ex-last { color: var(--accent-2); font-size: .82rem; min-height: .5rem; margin: .35rem 0 .4rem 2.2rem; }
+.set-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 1fr) 2.4rem; gap: .4rem; align-items: center; margin-bottom: .4rem; }
+.set-row input { background: var(--panel); padding: .5rem .6rem; text-align: center; }
+.set-head { color: var(--muted); font-size: .78rem; margin-bottom: .2rem; }
+.set-head span { text-align: center; }
+.set-n { color: var(--muted); text-align: center; font-weight: 600; }
+.mt { margin-top: .75rem; }
+#ex-stats .mgrid { margin-bottom: .75rem; }
+.wo { border-top: 1px solid var(--line); padding: .75rem 0; }
+.wo:first-child { border-top: 0; padding-top: 0; }
+.wo-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.wo-head .actions { display: flex; gap: .35rem; }
+.wo-ex { list-style: none; margin: .5rem 0; padding: 0; font-size: .92rem; }
+.wo-ex li { display: flex; justify-content: space-between; gap: 1rem; padding: .2rem 0; }
+.wo-ex li span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.wo-foot { font-size: .82rem; }

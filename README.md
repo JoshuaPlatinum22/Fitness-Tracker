@@ -1,15 +1,17 @@
 # FitTrack
 
-A free, private tracker for your weight and body measurements. It needs no account, no server and no subscription. Everything is saved in your own browser on your own device.
+A free, private tracker for your weight, body measurements and workouts. It needs no account, no server and no subscription. Everything is saved in your own browser on your own device.
 
 ## Features
 
 - **Weight log**: one entry per day, with optional notes. Charts show your raw weigh-ins plus a 7-day average, so day-to-day swings matter less.
 - **Body measurements**: neck, shoulders, chest, waist, belly, hips, arms, forearm, thighs, calf and body-fat %. Fill in only what you measured.
+- **Workouts**: log exercises with sets, reps and weight. Exercise names autocomplete, and each exercise shows what you did last time. Leave the weight empty for bodyweight moves. **Repeat** loads a past workout so you only change the numbers.
+- **Exercise progress**: a chart of the heaviest weight per session, or the most reps for bodyweight moves, plus personal bests and an estimated one-rep max.
 - **Overview**: current weight, total change, change over the last 30 days with a per-week rate, progress toward your goal, BMI and waist-to-height ratio.
 - **Goals**: works for losing or gaining weight. Green always means "towards your goal".
 - **Units**: kg or lb, cm or in. You can switch any time without losing precision, because values are stored in metric.
-- **Backups**: download a `.json` backup and restore it on another device, or export a `.csv` to open in Excel or Google Sheets.
+- **Backups**: download a `.json` backup and restore it on another device, or export your body stats and workouts as `.csv` files to open in Excel or Google Sheets.
 - **Works offline** and can be installed to your phone's home screen (PWA).
 
 ## How to use it
