@@ -13,6 +13,9 @@ const { Pool } = require('pg');
 const SESSION_DAYS = 90;
 const MAX_DOC = 4 * 1024 * 1024;
 const RESET_MINUTES = 60;
+// Date of the current Privacy Policy and Terms. Accounts that agreed to an older version
+// (or none) are asked to agree again before their health data is stored or synced.
+const CONSENT_VERSION = '2026-12-09';
 
 let pool = null;
 const enabled = () => !!pool;
@@ -55,6 +58,11 @@ async function init() {
       expires_at timestamptz NOT NULL,
       used boolean NOT NULL DEFAULT false
     );
+    -- record of agreement to the Privacy Policy / Terms and explicit consent to store health data
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_at timestamptz;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS consent_version text;
+    -- the browser user-agent was stored but never used: don't keep it
+    ALTER TABLE sessions DROP COLUMN IF EXISTS user_agent;
   `);
   // housekeeping
   const clean = () => pool.query('DELETE FROM sessions WHERE expires_at < now(); DELETE FROM password_resets WHERE expires_at < now() OR used').catch(() => {});
@@ -94,11 +102,11 @@ function passwordProblem(p) {
 
 // ---------- Sessions ----------
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
-async function newSession(userId, req) {
+async function newSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   await pool.query(
-    `INSERT INTO sessions (token_hash, user_id, expires_at, user_agent) VALUES ($1, $2, now() + interval '${SESSION_DAYS} days', $3)`,
-    [sha(token), userId, String(req.headers['user-agent'] || '').slice(0, 200)]
+    `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '${SESSION_DAYS} days')`,
+    [sha(token), userId]
   );
   return token;
 }
@@ -107,14 +115,14 @@ async function authUser(req) {
   if (!m) return null;
   const h = sha(m[1]);
   const { rows } = await pool.query(
-    `SELECT s.user_id, u.email, s.last_used_at FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT s.user_id, u.email, u.consent_version, s.last_used_at FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 AND s.expires_at > now()`, [h]);
   if (!rows.length) return null;
   // keep active sessions alive (sliding expiry), at most once an hour
   if (Date.now() - new Date(rows[0].last_used_at).getTime() > 60 * 60 * 1000) {
     pool.query(`UPDATE sessions SET last_used_at = now(), expires_at = now() + interval '${SESSION_DAYS} days' WHERE token_hash = $1`, [h]).catch(() => {});
   }
-  return { id: rows[0].user_id, email: rows[0].email, tokenHash: h };
+  return { id: rows[0].user_id, email: rows[0].email, tokenHash: h, needsConsent: rows[0].consent_version !== CONSENT_VERSION };
 }
 
 // ---------- Rate limiting (in memory) ----------
@@ -160,11 +168,14 @@ async function handle(req, route, body, ip) {
     if (!okEmail(email)) return [400, { error: 'Enter a valid email address.' }];
     const problem = passwordProblem(pw);
     if (problem) return [400, { error: problem }];
+    if (body.consent !== true) return [400, { error: 'Please tick the box to agree to the Privacy Policy and Terms.' }];
     const id = crypto.randomUUID();
     const hash = await hashPassword(pw);
-    const r = await pool.query('INSERT INTO users (id, email, pass_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id', [id, email, hash]);
+    const r = await pool.query(
+      'INSERT INTO users (id, email, pass_hash, consent_at, consent_version) VALUES ($1, $2, $3, now(), $4) ON CONFLICT (email) DO NOTHING RETURNING id',
+      [id, email, hash, CONSENT_VERSION]);
     if (!r.rowCount) return [409, { error: 'There\'s already an account with that email. Log in instead.' }];
-    return [200, { token: await newSession(id, req), user: { email } }];
+    return [200, { token: await newSession(id), user: { email }, needsConsent: false }];
   }
 
   if (method === 'POST' && path === 'auth/login') {
@@ -172,10 +183,10 @@ async function handle(req, route, body, ip) {
     if (tooMany(`login:${ip}`, 30, 15 * 60 * 1000) || tooMany(`login:${email}`, 10, 15 * 60 * 1000)) {
       return [429, { error: 'Too many attempts. Wait 15 minutes and try again.' }];
     }
-    const { rows } = await pool.query('SELECT id, pass_hash FROM users WHERE email = $1', [email]);
+    const { rows } = await pool.query('SELECT id, pass_hash, consent_version FROM users WHERE email = $1', [email]);
     const ok = await checkPassword(pw, rows.length ? rows[0].pass_hash : await getDummy());
     if (!rows.length || !ok) return [401, { error: 'Wrong email or password.' }];
-    return [200, { token: await newSession(rows[0].id, req), user: { email } }];
+    return [200, { token: await newSession(rows[0].id), user: { email }, needsConsent: rows[0].consent_version !== CONSENT_VERSION }];
   }
 
   if (method === 'POST' && path === 'auth/forgot') {
@@ -203,7 +214,7 @@ async function handle(req, route, body, ip) {
     await pool.query('UPDATE users SET pass_hash = $1, password_changed_at = now() WHERE id = $2', [await hashPassword(body.password), uid]);
     await pool.query('DELETE FROM sessions WHERE user_id = $1', [uid]); // log out everywhere
     const { rows: u } = await pool.query('SELECT email FROM users WHERE id = $1', [uid]);
-    return [200, { token: await newSession(uid, req), user: { email: u[0].email } }];
+    return [200, { token: await newSession(uid), user: { email: u[0].email } }];
   }
 
   // Everything below needs a logged-in user.
@@ -223,7 +234,12 @@ async function handle(req, route, body, ip) {
       `SELECT u.email, u.created_at, d.rev, d.updated_at, (SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now()) AS sessions
        FROM users u LEFT JOIN user_data d ON d.user_id = u.id WHERE u.id = $1`, [user.id]);
     const r = rows[0];
-    return [200, { email: r.email, created: r.created_at, rev: r.rev || 0, updated: r.updated_at, sessions: +r.sessions }];
+    return [200, { email: r.email, created: r.created_at, rev: r.rev || 0, updated: r.updated_at, sessions: +r.sessions, needsConsent: user.needsConsent }];
+  }
+  if (method === 'POST' && path === 'account/consent') {
+    if (body.consent !== true) return [400, { error: 'Please tick the box to agree.' }];
+    await pool.query('UPDATE users SET consent_at = now(), consent_version = $2 WHERE id = $1', [user.id, CONSENT_VERSION]);
+    return [200, { ok: true }];
   }
   if (method === 'POST' && path === 'account/password') {
     const problem = passwordProblem(body.next);
@@ -241,6 +257,10 @@ async function handle(req, route, body, ip) {
     if (!(await checkPassword(String(body.password || ''), rows[0].pass_hash))) return [400, { error: 'That password isn\'t right.' }];
     await pool.query('DELETE FROM users WHERE id = $1', [user.id]); // sessions and data go with it
     return [200, { ok: true }];
+  }
+  // Health data is only stored or sent once the person has agreed to the current policy.
+  if (path === 'account/data' && user.needsConsent) {
+    return [403, { error: 'Please agree to the updated Privacy Policy and Terms to keep syncing.', needsConsent: true }];
   }
   if (method === 'GET' && path === 'account/data') {
     const { rows } = await pool.query('SELECT rev, doc FROM user_data WHERE user_id = $1', [user.id]);

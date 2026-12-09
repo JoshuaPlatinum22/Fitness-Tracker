@@ -1,5 +1,5 @@
-/* QuokkaFit — a free, private weight & body-measurement tracker.
- * All data lives in this browser's localStorage. Values are stored in metric
+/* QuokkaFit — a free weight, body-measurement and workout tracker.
+ * Data lives in this browser's localStorage, and on the server only if the person syncs it.
  * (kg, cm) and converted for display, so switching units never loses precision.
  */
 (() => {
@@ -155,6 +155,7 @@
           if (p.account && typeof p.account.email === 'string' && p.account.email.length <= 254) {
             const t = p.account.token;
             out.account = { email: p.account.email, token: typeof t === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(t) ? t : null, rev: Number.isInteger(p.account.rev) ? p.account.rev : 0, at: +p.account.at || 0 };
+            if (p.account.needsConsent === true) out.account.needsConsent = true;
           }
           return out;
         });
@@ -478,8 +479,8 @@
         <span class="delta">${prev ? deltaHtml(toW(w.kg - prev.kg), wU(), lowerIsGoodForGoal()) : ''}</span>
         <span class="note">${esc(w.note)}</span>
         <span class="actions">
-          <button class="btn small" data-edit-weight="${w.id}" aria-label="Edit">Edit</button>
-          <button class="btn small danger" data-del-weight="${w.id}" aria-label="Delete">✕</button>
+          <button class="btn small" data-edit-weight="${w.id}" aria-label="Edit weigh-in from ${fmtDate(w.date)}">Edit</button>
+          <button class="btn small danger" data-del-weight="${w.id}" aria-label="Delete weigh-in from ${fmtDate(w.date)}">✕</button>
         </span></li>`);
     }
     $('#weight-list').innerHTML = `<ul class="entries">${items.join('')}</ul>`;
@@ -516,11 +517,11 @@
     const M = state.measurements;
     if (!M.length) { $('#measure-list').innerHTML = '<p class="empty-msg">No measurements yet.</p>'; return; }
     const used = SITES.filter(s => M.some(m => m.values[s.key] != null));
-    const head = `<tr><th>Date</th>${used.map(s => `<th>${esc(s.label)}<br><small>${siteUnit(s.key)}</small></th>`).join('')}<th></th></tr>`;
+    const head = `<tr><th>Date</th>${used.map(s => `<th>${esc(s.label)}<br><small>${siteUnit(s.key)}</small></th>`).join('')}<th><span class="sr-only">Actions</span></th></tr>`;
     const body = [...M].reverse().map(m => `<tr>
       <td>${fmtDate(m.date)}${m.note ? `<br><small class="flat">${esc(m.note)}</small>` : ''}</td>
       ${used.map(s => `<td>${m.values[s.key] != null ? fmt1(siteToDisplay(s.key, m.values[s.key])) : '<span class="flat">—</span>'}</td>`).join('')}
-      <td class="actions"><button class="btn small" data-edit-measure="${m.id}">Edit</button> <button class="btn small danger" data-del-measure="${m.id}" aria-label="Delete">✕</button></td>
+      <td class="actions"><button class="btn small" data-edit-measure="${m.id}" aria-label="Edit measurements from ${fmtDate(m.date)}">Edit</button> <button class="btn small danger" data-del-measure="${m.id}" aria-label="Delete measurements from ${fmtDate(m.date)}">✕</button></td>
     </tr>`).join('');
     $('#measure-list').innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
   }
@@ -541,10 +542,16 @@
     f.goal.value = s.goalKg ? round1(toW(s.goalKg)) : '';
   }
 
+  const RANGE_NAMES = { 30: 'Last month', 90: 'Last 3 months', 365: 'Last year', 0: 'All time' };
   function renderRanges() {
     $$('[data-range-for]').forEach(seg => {
       const which = seg.dataset.rangeFor;
-      $$('button', seg).forEach(b => b.classList.toggle('on', +b.dataset.range === ui.ranges[which]));
+      $$('button', seg).forEach(b => {
+        const on = +b.dataset.range === ui.ranges[which];
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.setAttribute('aria-label', RANGE_NAMES[b.dataset.range] || b.textContent);
+      });
     });
   }
 
@@ -567,7 +574,10 @@
 
   // ---------- Navigation ----------
   function go(view) {
-    $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
+    $$('.tab').forEach(t => {
+      t.classList.toggle('active', t.dataset.view === view);
+      if (t.dataset.view === view) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+    });
     $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
     if (view === 'settings') renderSettings();
     renderAll();
@@ -912,7 +922,7 @@
     const el = $('#dash-ready');
     if (!ready.length) { el.innerHTML = ''; el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
-    el.innerHTML = `<h3>Ready to go up 💪</h3>
+    el.innerHTML = `<h2>Ready to go up 💪</h2>
       <ul class="ready-list">${ready.map(({ e, sg }) => `<li><span>${esc(e.name)}</span><span class="ready-up">${sg.kind === 'up' ? `${fmtNum(sg.w)} ${wU()} × ${sg.reps[0]}` : 'add weight / harder variation'}</span></li>`).join('')}</ul>
       <p class="hint">You hit the top of your rep range on every set last time. The suggestion appears when you log that exercise.</p>`;
   }
@@ -984,7 +994,7 @@
           <div class="actions">
             <button class="btn small" data-repeat-workout="${w.id}" title="Start a new workout with these exercises">Repeat</button>
             <button class="btn small" data-edit-workout="${w.id}">Edit</button>
-            <button class="btn small danger" data-del-workout="${w.id}" aria-label="Delete">✕</button>
+            <button class="btn small danger" data-del-workout="${w.id}" aria-label="Delete workout from ${fmtDate(w.date)}">✕</button>
           </div>
         </div>
         <ul class="wo-ex">${w.exercises.map(e => `<li><span>${e.type === 'cardio' ? '<span class="dot-cardio" title="Cardio"></span>' : ''}${esc(e.name)}</span><span class="flat">${esc(exSummary(e))}</span></li>`).join('')}</ul>
@@ -1382,9 +1392,9 @@
     if (T.cmin || L.cmin) rows.push(['Cardio', `${num(L.cmin)} min`, `${num(T.cmin)} min`, change(T.cmin, L.cmin, ' min')]);
     rows.push(['Records 🏆', L.recs.length, T.recs.length, change(T.recs.length, L.recs.length)]);
     const short = d => fmtDate(dstr(d), { day: 'numeric', month: 'short' });
-    el.innerHTML = `<div class="card-head"><h3>This week</h3><span class="flat small">${short(thisWk)} – ${short(addDays(thisWk, 6))}</span></div>
+    el.innerHTML = `<div class="card-head"><h2>This week</h2><span class="flat small">${short(thisWk)} – ${short(addDays(thisWk, 6))}</span></div>
       <table class="week-table">
-        <thead><tr><th></th><th>Last week</th><th>This week</th><th></th></tr></thead>
+        <thead><tr><th><span class="sr-only">Measure</span></th><th>Last week</th><th>This week</th><th><span class="sr-only">Change</span></th></tr></thead>
         <tbody>${rows.map(r => `<tr><th>${r[0]}</th><td>${r[1]}</td><td><strong>${r[2]}</strong></td><td>${r[3]}</td></tr>`).join('')}</tbody>
       </table>
       ${T.recs.length ? `<ul class="pr-list">${T.recs.map(r => `<li>🏆 ${recordLine(r)}</li>`).join('')}</ul>` : ''}
@@ -1430,7 +1440,7 @@
     }
     const el = $('#celebrate');
     if (!lines.length) { el.classList.add('hidden'); return 0; }
-    el.innerHTML = `<div class="card-head"><h3>Nice work! 🎉</h3><button type="button" class="btn small" data-close-celebrate aria-label="Close">✕</button></div><ul class="pr-list">${lines.join('')}</ul>`;
+    el.innerHTML = `<div class="card-head"><h2>Nice work! 🎉</h2><button type="button" class="btn small" data-close-celebrate aria-label="Close">✕</button></div><ul class="pr-list">${lines.join('')}</ul>`;
     el.classList.remove('hidden');
     el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
     window.scrollTo({ top: 0, behavior: 'smooth' }); // it sits at the top of the Workouts tab
@@ -1981,7 +1991,13 @@
         return true;
       } catch (e) {
         console.warn('Sync failed', e);
-        if (e.status === 401 && p.account) {
+        if (e.status === 403 && e.body && e.body.needsConsent && p.account) {
+          // the account hasn't agreed to the current Privacy Policy / Terms yet
+          p.account.needsConsent = true;
+          saveIndex();
+          setSyncMsg('Paused: please agree to the updated Privacy Policy and Terms below.', true);
+          renderSync();
+        } else if (e.status === 401 && p.account) {
           // session ended (password changed, logged out everywhere, or expired)
           p.account.token = null;
           saveIndex();
@@ -2050,15 +2066,16 @@
     const join = `<div class="field-label mt">${p.sync ? 'Add another synced profile to this device' : 'Already syncing on another device? Enter its code'}</div>
       <div class="row"><input id="sync-join-code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40"><button type="button" class="btn" id="sync-join">Join</button></div>`;
     if (!p.sync) {
-      el.innerHTML = `<h3>Sync between devices</h3>
+      el.innerHTML = `<h2>Sync between devices</h2>
         <p class="hint">Use <b>${esc(p.name)}</b> on your phone and computer, and keep a copy safe if you lose your phone. Your data is encrypted on this device with a private sync code before it's uploaded, so the server can't read it.</p>
         <div class="row"><button type="button" class="btn primary" id="sync-on">Turn on sync for ${esc(p.name)}</button></div>
+        <p class="hint">By turning on sync you agree to the <a href="terms" target="_blank" rel="noopener">Terms</a> and <a href="privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
         ${join}`;
       return;
     }
     const code = fmtCode(p.sync.code);
     const status = syncMsg.text || (p.sync.at ? `Last synced ${new Date(p.sync.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : '');
-    el.innerHTML = `<div class="card-head"><h3>Sync between devices</h3><span class="sync-on-badge">On</span></div>
+    el.innerHTML = `<div class="card-head"><h2>Sync between devices</h2><span class="sync-on-badge">On</span></div>
       <p class="hint"><b>${esc(p.name)}</b> syncs automatically. <span id="sync-status" class="${syncMsg.err ? 'err' : ''}">${esc(status)}</span></p>
       <div class="field-label">Sync code</div>
       <div class="sync-code"><code id="sync-code-text">${showCode ? code : '•••••-•••••-•••••-•••••'}</code>
@@ -2147,7 +2164,11 @@
     renderSync();
   }
 
-  const acctUi = { mode: 'signup', error: '', info: '', resetToken: null, busy: false };
+  const acctUi = { mode: 'signup', error: '', info: '', resetToken: null, busy: false, pending: null };
+  // The agreement shown when creating an account (and to older accounts after a policy update).
+  // Weight, measurements and workouts count as health data, so the consent to store them is explicit.
+  const consentBox = (name, text) => `<label class="consent"><input type="checkbox" name="${name}" required>
+    <span>${text || 'I agree to the <a href="terms" target="_blank" rel="noopener">Terms &amp; Conditions</a> and the <a href="privacy" target="_blank" rel="noopener">Privacy Policy</a>, and I consent to QuokkaFit storing my health data (weight, body measurements and workouts) on its server so it can be synced. I can withdraw this by deleting my account.'}</span></label>`;
   const profileIsEmpty = () => COLLS.every(k => !state[k].length);
 
   function renderSync() {
@@ -2159,8 +2180,13 @@
     const msg = `${acctUi.error ? `<p class="form-error" role="alert">${esc(acctUi.error)}</p>` : ''}${acctUi.info ? `<p class="form-info" role="status">${esc(acctUi.info)}</p>` : ''}`;
 
     if (p.account && p.account.token) {
-      el.innerHTML = `<div class="card-head"><h3>Account</h3><span class="sync-on-badge">Signed in</span></div>
+      el.innerHTML = `<div class="card-head"><h2>Account</h2><span class="sync-on-badge">Signed in</span></div>
         <p class="hint">Signed in as <b>${esc(p.account.email)}</b>. ${esc(p.name)}'s data is saved to your account and syncs to every device you log in on. <span id="sync-status" class="${syncMsg.err ? 'err' : ''}">${esc(status)}</span></p>
+        ${p.account.needsConsent ? `<form id="consent-form" class="form notice mt" novalidate>
+          <p><b>We've updated our Privacy Policy and Terms.</b> Syncing is paused until you agree. Your data on this device is safe either way.</p>
+          ${consentBox('consent')}
+          <div class="row"><button type="submit" class="btn primary small">Agree and keep syncing</button></div>
+        </form>` : ''}
         <div class="row wrap"><button type="button" class="btn small" id="sync-now">Sync now</button><button type="button" class="btn small" id="acct-logout">Log out</button></div>
         ${msg}
         <details class="acct-more"${acctUi.open ? ' open' : ''}><summary>Account settings</summary>
@@ -2183,8 +2209,19 @@
       return;
     }
 
+    if (acctUi.pending) {
+      el.innerHTML = `<h2>One more step</h2>
+        <form id="pending-consent-form" class="form" novalidate>
+          <p class="hint">You're logged in as <b>${esc(acctUi.pending.r.user.email)}</b>. We've updated our Privacy Policy and Terms since you created your account. Please read and agree to them to sync your data.</p>
+          ${consentBox('consent')}
+          ${msg}
+          <div class="row wrap"><button type="submit" class="btn primary" ${acctUi.busy ? 'disabled' : ''}>Agree and continue</button><button type="button" class="btn" id="pending-cancel">Cancel and log out</button></div>
+        </form>`;
+      return;
+    }
+
     if (acctUi.resetToken) {
-      el.innerHTML = `<h3>Choose a new password</h3>
+      el.innerHTML = `<h2>Choose a new password</h2>
         <form id="reset-form" class="form" autocomplete="off">
           <label><span>New password</span><input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
           <p class="hint">At least 8 characters. You'll be logged in afterwards, and logged out everywhere else.</p>
@@ -2197,7 +2234,7 @@
     const expired = p.account && !p.account.token;
     const mode = expired ? 'login' : acctUi.mode;
     const forgot = mode === 'forgot';
-    el.innerHTML = `<h3>Account</h3>
+    el.innerHTML = `<h2>Account</h2>
       <p class="hint">${expired
         ? `You were logged out of <b>${esc(p.account.email)}</b>. Log in again to keep ${esc(p.name)}'s data in sync.`
         : `Create a free account to keep <b>${esc(p.name)}</b>'s data safe if you lose your phone, and to use it on any phone or computer. Each person should have their own account. Each profile on this device can log in separately.`}</p>
@@ -2207,7 +2244,7 @@
       <form id="acct-form" class="form mt" data-mode="${mode}" novalidate>
         <label><span>Email</span><input type="email" name="email" autocomplete="${mode === 'signup' ? 'email' : 'username'}" required value="${esc(expired ? p.account.email : acctUi.email || '')}"></label>
         ${forgot ? '' : `<label><span>Password</span><input type="password" name="password" autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" minlength="8" required></label>`}
-        ${mode === 'signup' ? '<p class="hint">At least 8 characters. Your current data on this device is saved to the new account.</p>' : ''}
+        ${mode === 'signup' ? `<p class="hint">At least 8 characters. Your current data on this device is saved to the new account.</p>${consentBox('consent')}` : ''}
         ${forgot ? '<p class="hint">We\'ll email you a link to choose a new password.</p>' : ''}
         ${msg}
         <div class="row wrap">
@@ -2254,6 +2291,7 @@
     acctUi.error = acctUi.info = '';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { acctUi.error = 'Enter a valid email address.'; renderSync(); return; }
     if (mode !== 'forgot' && form.password.value.length < 8) { acctUi.error = mode === 'signup' ? 'Use at least 8 characters for your password.' : 'Wrong email or password.'; renderSync(); return; }
+    if (mode === 'signup' && !form.consent.checked) { acctUi.error = 'Please tick the box to agree to the Privacy Policy and Terms.'; renderSync(); return; }
     acctUi.busy = true; renderSync();
     try {
       if (mode === 'forgot') {
@@ -2261,8 +2299,9 @@
         acctUi.mode = 'login';
         acctUi.info = 'If there\'s an account for that email, a reset link is on its way. Check your inbox (and spam folder).';
       } else {
-        const r = await api('POST', `auth/${mode}`, { email, password: form.password.value });
+        const r = await api('POST', `auth/${mode}`, mode === 'signup' ? { email, password: form.password.value, consent: true } : { email, password: form.password.value });
         acctUi.busy = false;
+        if (r.needsConsent) { acctUi.pending = { mode, r }; return; }
         const { p, ok } = await attachAccount(mode, r);
         toast(mode === 'signup' ? `Account created. ${p.name}'s data is saved` : ok ? `Logged in. ${p.name}'s data is up to date` : 'Logged in');
       }
@@ -2288,7 +2327,27 @@
     e.preventDefault();
     acctUi.error = acctUi.info = '';
     if (f.id === 'acct-form') { submitAccountForm(f); return; }
+    if ((f.id === 'consent-form' || f.id === 'pending-consent-form') && !f.consent.checked) {
+      acctUi.error = 'Please tick the box to agree.'; renderSync(); return;
+    }
     try {
+      if (f.id === 'consent-form') {
+        await api('POST', 'account/consent', { consent: true }, p.account.token);
+        delete p.account.needsConsent; saveIndex();
+        syncMsg = { text: '', err: false };
+        await syncNow();
+        toast('Thanks! Syncing again');
+        return;
+      }
+      if (f.id === 'pending-consent-form') {
+        const { mode, r } = acctUi.pending;
+        acctUi.busy = true; renderSync();
+        await api('POST', 'account/consent', { consent: true }, r.token);
+        acctUi.pending = null; acctUi.busy = false;
+        const { p: q, ok } = await attachAccount(mode, r);
+        toast(ok ? `Logged in. ${q.name}'s data is up to date` : 'Logged in');
+        return;
+      }
       if (f.id === 'pw-form') {
         await api('POST', 'account/password', { current: f.current.value, next: f.next.value }, p.account.token);
         acctUi.info = 'Password changed. Your other devices will ask you to log in again.';
@@ -2303,6 +2362,8 @@
         acctUi.busy = true; renderSync();
         const r = await api('POST', 'auth/reset', { token: acctUi.resetToken, password: f.password.value });
         acctUi.resetToken = null; acctUi.busy = false;
+        const info = await api('GET', 'account', null, r.token);
+        if (info.needsConsent) { acctUi.pending = { mode: 'login', r }; toast('Password changed'); return; }
         await attachAccount('login', r);
         toast('Password changed. You\'re logged in');
       }
@@ -2338,6 +2399,9 @@
       try { await api('POST', 'auth/logout-all', {}, p.account.token); } catch (err) { if (err.status !== 401) { toast(err.message); return; } }
       logoutHere(p);
       toast('Logged out everywhere');
+    } else if (b.id === 'pending-cancel') {
+      api('POST', 'auth/logout', {}, acctUi.pending.r.token).catch(() => {});
+      acctUi.pending = null; acctUi.error = ''; acctUi.mode = 'login'; renderSync();
     } else if (b.id === 'reset-cancel') {
       acctUi.resetToken = null; acctUi.error = ''; renderSync();
     }
@@ -2504,7 +2568,7 @@
         <span class="pm-name">${esc(x.name)}${x.id === p.id ? ' <small class="flat">(current)</small>' : ''}</span>
         <span class="actions">
           ${x.id === p.id ? '' : `<button class="btn small" data-switch-profile="${x.id}">Switch</button>`}
-          <button class="btn small danger" data-del-profile="${x.id}" ${profiles.list.length < 2 ? 'disabled title="You need at least one profile"' : ''} aria-label="Delete profile">✕</button>
+          <button class="btn small danger" data-del-profile="${x.id}" ${profiles.list.length < 2 ? 'disabled title="You need at least one profile"' : ''} aria-label="Delete profile ${esc(x.name)}">✕</button>
         </span>
       </li>`).join('');
     $('#data-owner').textContent = p.name;
@@ -2558,6 +2622,48 @@
     clearTimeout(renderAll._t);
     renderAll._t = setTimeout(renderAll, 150);
   });
+
+  // ---------- Privacy choices & anonymous visit count ----------
+  // No cookies are used. The only optional thing is an anonymous daily "the app was opened"
+  // count, which is sent only if the person chose Accept (or turned it on in Settings).
+  const CONSENT_KEY = 'fittrack.consent', VISIT_KEY = 'fittrack.visit';
+  const gpc = navigator.globalPrivacyControl === true;
+  function getConsent() {
+    try { const c = JSON.parse(localStorage.getItem(CONSENT_KEY)); return c && typeof c.analytics === 'boolean' ? c : null; } catch (e) { return null; }
+  }
+  function setConsent(analytics) {
+    try {
+      localStorage.setItem(CONSENT_KEY, JSON.stringify({ analytics, at: new Date().toISOString() }));
+      if (!analytics) localStorage.setItem(VISIT_KEY, '');
+    } catch (e) { /* ignore */ }
+    renderPrivacy();
+    countVisit();
+  }
+  function renderPrivacy() {
+    const c = getConsent();
+    // With Global Privacy Control on and no choice made, we treat it as "no" and don't ask.
+    $('#consent-banner').classList.toggle('hidden', !!c || gpc);
+    $('#analytics-toggle').checked = !!(c && c.analytics);
+    $('#gpc-note').classList.toggle('hidden', !gpc);
+  }
+  function countVisit() {
+    const c = getConsent();
+    if (!c || !c.analytics || !location.protocol.startsWith('http') || navigator.onLine === false) return;
+    const day = todayStr();
+    if (localStorage.getItem(VISIT_KEY) === day) return; // once a day per browser
+    fetch('api/visit', { method: 'POST', keepalive: true, cache: 'no-store', credentials: 'omit' })
+      .then(r => { if (r.ok) try { localStorage.setItem(VISIT_KEY, day); } catch (e) { /* ignore */ } })
+      .catch(() => {});
+  }
+  $('#consent-banner').addEventListener('click', e => {
+    const b = e.target.closest('[data-consent]');
+    if (!b) return;
+    setConsent(b.dataset.consent === 'yes');
+    toast(b.dataset.consent === 'yes' ? 'Thanks! You can change this in Settings' : 'No problem. You can change this in Settings');
+  });
+  $('#analytics-toggle').addEventListener('change', e => setConsent(e.target.checked));
+  renderPrivacy();
+  countVisit();
 
   // ---------- Boot ----------
   resumeRest();

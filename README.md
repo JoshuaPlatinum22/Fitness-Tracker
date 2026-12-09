@@ -1,6 +1,6 @@
 # QuokkaFit
 
-A free, private tracker for your weight, body measurements and workouts. It needs no account, no server and no subscription. Everything is saved in your own browser on your own device.
+A free tracker for your weight, body measurements and workouts, with no ads and no tracking. You don't need an account: everything is saved in your own browser unless you choose to sync it with an account or a sync code.
 
 ## Features
 
@@ -39,8 +39,19 @@ It's a plain static website: `index.html`, `styles.css` and `app.js`. There's no
 | `DATABASE_URL` | Postgres connection string. Turns accounts on. Tables are created automatically. On Railway: `${{Postgres.DATABASE_URL}}`. |
 | `RESEND_API_KEY`, `MAIL_FROM` | Optional. Turns on password reset by email via [Resend](https://resend.com), e.g. `MAIL_FROM="QuokkaFit <noreply@quokkafit.com>"`. |
 | `PUBLIC_URL` | Optional. The app's address, used in reset emails. Defaults to the Railway domain. |
-| `DATA_DIR` | Where sync-code data is kept (defaults to the Railway volume, or `.data/`). |
+| `DATA_DIR` | Where sync-code data and visit totals are kept (defaults to the Railway volume, or `.data/`). |
+| `LEGAL_NAME`, `LEGAL_EMAIL`, `LEGAL_COUNTRY` | Who runs the site, shown on the legal pages (privacy policy, terms, etc.). Until set, those pages show a highlighted "not set yet" placeholder. |
+| `LEGAL_ADDRESS` | Optional. Postal address for the Legal & contact page (required for businesses in some countries, e.g. Germany). |
+| `STATS_KEY` | Optional, at least 16 characters. Lets the owner read daily visit totals: `curl -H "Authorization: Bearer $STATS_KEY" https://…/api/visits`. |
 
 How accounts are protected: passwords are hashed with scrypt, sessions are random tokens of which only a hash is stored, login and sign-up are rate limited, error messages don't reveal whether an email has an account, and changing or resetting a password logs out other devices. The account data itself is stored readable on the server, so the server owner can see it (sync codes, by contrast, are end-to-end encrypted).
+
+## Legal pages & privacy
+
+The server serves `/privacy`, `/terms`, `/cookies`, `/refunds`, `/accessibility` and `/legal` from `legal/` (a shared layout plus one body file each), filling in the `LEGAL_*` variables. They are templates written for this app: have them checked by a lawyer for your country before relying on them.
+
+- **No cookies.** Data is kept in local storage (listed in the cookie policy).
+- **Privacy banner** with equally weighted Accept / Decline. Accept turns on an anonymous once-a-day visit count (no IP, ID or cookie is stored: the server only keeps a daily total). Global Privacy Control is treated as Decline. Changeable in Settings → Privacy & legal.
+- **Consent on sign-up.** Creating an account needs a ticked box agreeing to the Terms and Privacy Policy and giving explicit consent to store health data (GDPR art. 9). The time and policy version are recorded. When the policy version (`CONSENT_VERSION` in `accounts.js`) changes, existing accounts are asked to agree again, and syncing pauses until they do.
 
 > Your data lives in the browser you use. Clearing that browser's site data deletes it, so use **Settings → Download backup** now and then.
