@@ -2215,7 +2215,7 @@
           ${mode === 'login' && serverCfg.passwordReset ? '<button type="button" class="linkish" data-acct-mode="forgot">Forgot password?</button>' : ''}
           ${forgot ? '<button type="button" class="btn" data-acct-mode="login">Back</button>' : ''}
         </div>
-        ${mode === 'login' && !serverCfg.passwordReset ? '<p class="hint">Forgot your password? Password reset by email isn\'t set up on this server yet.</p>' : ''}
+        ${mode === 'login' && !serverCfg.passwordReset ? '<p class="hint">Password reset by email isn\'t available yet. If you\'ve forgotten your password, ask whoever runs this FitTrack to set it up.</p>' : ''}
       </form>
       ${p.sync ? '<p class="hint mt">This profile also syncs with a sync code (the older way). Creating an account or logging in replaces it.</p>' : ''}`;
   }
