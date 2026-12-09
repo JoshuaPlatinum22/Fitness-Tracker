@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="theme-color" content="#1a1411">
   <meta name="description" content="A free, private tracker for weight, body measurements and workouts, with a profile for everyone. Your data stays on your device.">
-  <title>FitTrack</title>
+  <title>QuokkaFit</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=14">
+  <link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-row">
-      <div class="brand"><img src="icon.svg" alt="" width="28" height="28"> FitTrack</div>
+      <div class="brand"><img src="icon.svg" alt="" width="30" height="30"> <span>Quokka<span class="brand-fit">Fit</span></span></div>
       <div class="profile-wrap">
         <button id="profile-btn" class="profile-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Switch profile">
           <span class="avatar" id="pb-avatar"></span><span id="pb-name" class="pb-name"></span><span class="caret">▾</span>
@@ -212,7 +212,7 @@
         <div class="days-row"><div class="days" id="train-days"></div><input type="time" name="trainTime" aria-label="Training time"></div>
         <p class="hint">On these days the Overview shows a reminder until you've logged. For an alert when the app is closed, add the reminders to your phone's calendar:</p>
         <div class="row"><button type="button" class="btn small" id="remind-ics">📅 Add reminders to my calendar</button></div>
-        <p class="hint">This downloads a calendar file. Open it and choose <em>Add</em>. If you change your days later, delete the old FitTrack events from your calendar and add the new file.</p>
+        <p class="hint">This downloads a calendar file. Open it and choose <em>Add</em>. If you change your days later, delete the old QuokkaFit events from your calendar and add the new file.</p>
       </form>
 
       <form id="rest-form" class="card form" autocomplete="off">
@@ -271,6 +271,6 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

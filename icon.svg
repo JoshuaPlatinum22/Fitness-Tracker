@@ -1,5 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="8" fill="#22c55e"/>
-  <polyline points="10,22 22,30 32,26 42,38 54,44" fill="none" stroke="#052e16" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="54" cy="44" r="4.5" fill="#052e16"/>
+  <rect width="64" height="64" rx="12" fill="#e9a35f"/>
+  <!-- small round ears, set high -->
+  <ellipse cx="20" cy="15.5" rx="5.5" ry="6" fill="#8a5530"/>
+  <ellipse cx="44" cy="15.5" rx="5.5" ry="6" fill="#8a5530"/>
+  <ellipse cx="20" cy="16" rx="2.8" ry="3.3" fill="#f2b7a8"/>
+  <ellipse cx="44" cy="16" rx="2.8" ry="3.3" fill="#f2b7a8"/>
+  <!-- pear-shaped head with chubby cheeks -->
+  <path d="M32 13 C22 13 18.5 20 18.5 27 C14 31 12.5 37 14 42 C16 50 24 54 32 54 C40 54 48 50 50 42 C51.5 37 50 31 45.5 27 C45.5 20 42 13 32 13 Z" fill="#a8693a"/>
+  <!-- light face + muzzle -->
+  <path d="M32 30 C24 30 19 36 19.5 42 C20 48 26 51 32 51 C38 51 44 48 44.5 42 C45 36 40 30 32 30 Z" fill="#f3dcc0"/>
+  <!-- eyes -->
+  <circle cx="25.5" cy="28" r="2.7" fill="#2b1a10"/>
+  <circle cx="38.5" cy="28" r="2.7" fill="#2b1a10"/>
+  <circle cx="26.4" cy="27.1" r=".9" fill="#fff"/>
+  <circle cx="39.4" cy="27.1" r=".9" fill="#fff"/>
+  <!-- nose -->
+  <ellipse cx="32" cy="35" rx="3.2" ry="2.3" fill="#2b1a10"/>
+  <!-- blush -->
+  <ellipse cx="21.5" cy="40.5" rx="3" ry="1.8" fill="#f4a7b9" opacity=".9"/>
+  <ellipse cx="42.5" cy="40.5" rx="3" ry="1.8" fill="#f4a7b9" opacity=".9"/>
+  <!-- big quokka smile -->
+  <path d="M32 37.3 V39.5" stroke="#2b1a10" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M25 40 Q32 49 39 40 Z" fill="#7a2f2a" stroke="#2b1a10" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M28.5 44.6 Q32 42.6 35.5 44.6 Q32 47.2 28.5 44.6 Z" fill="#f28b82"/>
 </svg>

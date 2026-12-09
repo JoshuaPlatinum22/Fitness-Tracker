@@ -141,8 +141,8 @@ async function sendResetEmail(to, link) {
     body: JSON.stringify({
       from: process.env.MAIL_FROM,
       to: [to],
-      subject: 'Reset your FitTrack password',
-      text: `Someone (hopefully you) asked to reset the password for your FitTrack account.\n\nOpen this link within ${RESET_MINUTES} minutes to choose a new password:\n${link}\n\nIf you didn't ask for this, you can ignore this email. Your password won't change.`,
+      subject: 'Reset your QuokkaFit password',
+      text: `Someone (hopefully you) asked to reset the password for your QuokkaFit account.\n\nOpen this link within ${RESET_MINUTES} minutes to choose a new password:\n${link}\n\nIf you didn't ask for this, you can ignore this email. Your password won't change.`,
     }),
   });
   if (!res.ok) throw new Error(`Email failed: ${res.status}`);

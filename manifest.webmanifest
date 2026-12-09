@@ -1,12 +1,12 @@
 {
-  "name": "FitTrack — Weight & Body Measurements",
-  "short_name": "FitTrack",
+  "name": "QuokkaFit — Happy little fitness tracker",
+  "short_name": "QuokkaFit",
   "description": "A free, private weight and body-measurement tracker.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#1a1411",
+  "theme_color": "#1a1411",
   "icons": [
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]

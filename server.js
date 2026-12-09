@@ -1,5 +1,5 @@
 'use strict';
-// FitTrack server: serves the app and stores encrypted sync data.
+// QuokkaFit server: serves the app and stores encrypted sync data.
 // No dependencies. The server never sees your data: the app encrypts it with your
 // sync code before uploading, and the server only ever stores the scrambled result.
 
@@ -159,4 +159,4 @@ const server = http.createServer(async (req, res) => {
 
 accounts.init()
   .catch(e => console.error('Could not set up accounts:', e.message))
-  .finally(() => server.listen(PORT, () => console.log(`FitTrack listening on ${PORT}, data in ${DATA}`)));
+  .finally(() => server.listen(PORT, () => console.log(`QuokkaFit listening on ${PORT}, data in ${DATA}`)));

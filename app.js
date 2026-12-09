@@ -1,4 +1,4 @@
-/* FitTrack — a free, private weight & body-measurement tracker.
+/* QuokkaFit — a free, private weight & body-measurement tracker.
  * All data lives in this browser's localStorage. Values are stored in metric
  * (kg, cm) and converted for display, so switching units never loses precision.
  */
@@ -56,7 +56,7 @@
 
   function normalize(data) {
     const base = defaultState();
-    if (!data || typeof data !== 'object') throw new Error('Not a FitTrack backup');
+    if (!data || typeof data !== 'object') throw new Error('Not a QuokkaFit backup');
     const s = Object.assign(base.settings, data.settings || {});
     if (!['kg', 'lb'].includes(s.weightUnit)) s.weightUnit = 'kg';
     if (!['cm', 'in'].includes(s.lengthUnit)) s.lengthUnit = 'cm';
@@ -333,19 +333,19 @@
     // grid + y labels
     for (let i = 0; i <= 4; i++) {
       const v = v0 + ((v1 - v0) * i) / 4, yy = y(v);
-      svg += `<line x1="${pl}" x2="${W - pr}" y1="${yy}" y2="${yy}" stroke="#334155" stroke-width="1"/>`;
-      svg += `<text x="${pl - 6}" y="${yy + 4}" fill="#94a3b8" font-size="12" text-anchor="end">${fmt1(v)}</text>`;
+      svg += `<line x1="${pl}" x2="${W - pr}" y1="${yy}" y2="${yy}" stroke="#4a3b31" stroke-width="1"/>`;
+      svg += `<text x="${pl - 6}" y="${yy + 4}" fill="#b9a596" font-size="12" text-anchor="end">${fmt1(v)}</text>`;
     }
     // x labels
     const xl = [t0, (t0 + t1) / 2, t1];
     xl.forEach((t, i) => {
       const anchor = i === 0 ? 'start' : i === 2 ? 'end' : 'middle';
       const label = new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-      svg += `<text x="${x(t)}" y="${H - 8}" fill="#94a3b8" font-size="12" text-anchor="${anchor}">${label}</text>`;
+      svg += `<text x="${x(t)}" y="${H - 8}" fill="#b9a596" font-size="12" text-anchor="${anchor}">${label}</text>`;
     });
     if (goal != null) {
-      svg += `<line x1="${pl}" x2="${W - pr}" y1="${y(goal)}" y2="${y(goal)}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="6 5"/>`;
-      svg += `<text x="${W - pr - 4}" y="${y(goal) - 5}" fill="#f59e0b" font-size="12" text-anchor="end">Goal ${fmt1(goal)}</text>`;
+      svg += `<line x1="${pl}" x2="${W - pr}" y1="${y(goal)}" y2="${y(goal)}" stroke="#f4a7b9" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+      svg += `<text x="${W - pr - 4}" y="${y(goal) - 5}" fill="#f4a7b9" font-size="12" text-anchor="end">Goal ${fmt1(goal)}</text>`;
     }
     for (const s of series) {
       if (!s.points.length) continue;
@@ -371,8 +371,8 @@
     const avg = avgAll.filter(p => p.t >= tMin);
     const goal = state.settings.goalKg ? toW(state.settings.goalKg) : null;
     lineChart(el, [
-      { points: pts, color: '#38bdf8', dots: true, width: 1.5 },
-      { points: pts.length > 2 ? avg : [], color: '#22c55e', width: 3 },
+      { points: pts, color: '#7fc8a9', dots: true, width: 1.5 },
+      { points: pts.length > 2 ? avg : [], color: '#e9a35f', width: 3 },
     ], { goal, unit: wU() });
   }
 
@@ -509,7 +509,7 @@
     const pts = inRange(state.measurements, ui.ranges.measure)
       .filter(m => m.values[key] != null)
       .map(m => ({ t: parseDate(m.date).getTime(), v: siteToDisplay(key, m.values[key]) }));
-    lineChart(el, [{ points: pts, color: '#22c55e', dots: true, width: 2.5 }], { unit: siteUnit(key) });
+    lineChart(el, [{ points: pts, color: '#e9a35f', dots: true, width: 2.5 }], { unit: siteUnit(key) });
   }
 
   function renderMeasureList() {
@@ -1068,7 +1068,7 @@
       </div>`;
     }
     $('#ex-stats').innerHTML = `<div class="mgrid">${cells.join('')}</div>${next}`;
-    lineChart($('#ex-chart'), [{ points: pts, color: ui.exercise.type === 'cardio' ? '#38bdf8' : '#22c55e', dots: true, width: 2.5 }], { unit });
+    lineChart($('#ex-chart'), [{ points: pts, color: ui.exercise.type === 'cardio' ? '#7fc8a9' : '#e9a35f', dots: true, width: 2.5 }], { unit });
     $('#ex-legend').textContent = legend;
   }
 
@@ -1253,7 +1253,7 @@
         }
       }
     }
-    download(`fittrack-${fileSlug()}-workouts-${todayStr()}.csv`, rows.join('\n'), 'text/csv');
+    download(`quokkafit-${fileSlug()}-workouts-${todayStr()}.csv`, rows.join('\n'), 'text/csv');
   });
 
   // ---------- Personal records ----------
@@ -1493,11 +1493,11 @@
     const r = { ...state.settings.remind };
     if (!r.trainDays.length) r.trainDays = [...new Set(state.templates.flatMap(t => t.days))].sort();
     if (!r.weighDays.length && !r.trainDays.length) { toast('Pick at least one weigh-in or training day first'); return; }
-    let lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FitTrack//Reminders//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
-    if (r.weighDays.length) lines = lines.concat(icsEvent('weigh', 'Weigh in - FitTrack', 'Time to log your weight in FitTrack.', r.weighDays, r.weighTime));
-    if (r.trainDays.length) lines = lines.concat(icsEvent('train', 'Workout - FitTrack', 'Training day! Log your workout in FitTrack.', r.trainDays, r.trainTime));
+    let lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//QuokkaFit//Reminders//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+    if (r.weighDays.length) lines = lines.concat(icsEvent('weigh', 'Weigh in - QuokkaFit', 'Time to log your weight in QuokkaFit.', r.weighDays, r.weighTime));
+    if (r.trainDays.length) lines = lines.concat(icsEvent('train', 'Workout - QuokkaFit', 'Training day! Log your workout in QuokkaFit.', r.trainDays, r.trainTime));
     lines.push('END:VCALENDAR');
-    download(`fittrack-reminders-${fileSlug()}.ics`, lines.join('\r\n') + '\r\n', 'text/calendar');
+    download(`quokkafit-reminders-${fileSlug()}.ics`, lines.join('\r\n') + '\r\n', 'text/calendar');
     toast('Open the file to add the reminders to your calendar');
   });
 
@@ -2065,7 +2065,7 @@
         <button type="button" class="btn small" id="sync-show">${showCode ? 'Hide' : 'Show'}</button>
         <button type="button" class="btn small" id="sync-copy">Copy</button>
         <button type="button" class="btn small" id="sync-share">Share link</button></div>
-      <p class="hint">On your other device, open FitTrack, go to <b>Settings → Sync</b> and enter this code, or open the link. <b>Keep the code private:</b> anyone who has it can see and change this profile.</p>
+      <p class="hint">On your other device, open QuokkaFit, go to <b>Settings → Sync</b> and enter this code, or open the link. <b>Keep the code private:</b> anyone who has it can see and change this profile.</p>
       <div class="row wrap"><button type="button" class="btn small" id="sync-now">Sync now</button><button type="button" class="btn small" id="sync-off">Turn off on this device</button><button type="button" class="btn small danger" id="sync-delete">Delete from server</button></div>
       ${join}`;
   }
@@ -2091,7 +2091,7 @@
       case 'sync-show': showCode = !showCode; renderSync(); break;
       case 'sync-copy': copyText(fmtCode(p.sync.code), 'Sync code'); break;
       case 'sync-share':
-        if (navigator.share) { try { await navigator.share({ title: 'FitTrack sync link', text: `Open this to sync ${p.name}'s FitTrack data`, url: syncLink(p.sync.code) }); } catch (err) { /* cancelled */ } }
+        if (navigator.share) { try { await navigator.share({ title: 'QuokkaFit sync link', text: `Open this to sync ${p.name}'s QuokkaFit data`, url: syncLink(p.sync.code) }); } catch (err) { /* cancelled */ } }
         else copyText(syncLink(p.sync.code), 'Link');
         break;
       case 'sync-now': await syncNow(); renderSync(); break;
@@ -2126,7 +2126,7 @@
     const code = cleanCode(m[1]);
     const input = $('#sync-join-code');
     if (input) input.value = fmtCode(code);
-    setTimeout(() => { if (confirm('Add the synced FitTrack profile from this link to this device?')) joinSync(code); }, 200);
+    setTimeout(() => { if (confirm('Add the synced QuokkaFit profile from this link to this device?')) joinSync(code); }, 200);
   }
 
   // ---------- Accounts ----------
@@ -2215,7 +2215,7 @@
           ${mode === 'login' && serverCfg.passwordReset ? '<button type="button" class="linkish" data-acct-mode="forgot">Forgot password?</button>' : ''}
           ${forgot ? '<button type="button" class="btn" data-acct-mode="login">Back</button>' : ''}
         </div>
-        ${mode === 'login' && !serverCfg.passwordReset ? '<p class="hint">Password reset by email isn\'t available yet. If you\'ve forgotten your password, ask whoever runs this FitTrack to set it up.</p>' : ''}
+        ${mode === 'login' && !serverCfg.passwordReset ? '<p class="hint">Password reset by email isn\'t available yet. If you\'ve forgotten your password, ask whoever runs this QuokkaFit to set it up.</p>' : ''}
       </form>
       ${p.sync ? '<p class="hint mt">This profile also syncs with a sync code (the older way). Creating an account or logging in replaces it.</p>' : ''}`;
   }
@@ -2368,8 +2368,8 @@
 
   $('#export-json').addEventListener('click', () => {
     const p = activeProfile();
-    const backup = { app: 'FitTrack', version: 2, exported: new Date().toISOString(), profile: { name: p.name, avatar: p.avatar }, ...state };
-    download(`fittrack-${fileSlug()}-backup-${todayStr()}.json`, JSON.stringify(backup, null, 2), 'application/json');
+    const backup = { app: 'QuokkaFit', version: 2, exported: new Date().toISOString(), profile: { name: p.name, avatar: p.avatar }, ...state };
+    download(`quokkafit-${fileSlug()}-backup-${todayStr()}.json`, JSON.stringify(backup, null, 2), 'application/json');
   });
 
   $('#export-csv').addEventListener('click', () => {
@@ -2383,7 +2383,7 @@
       const notes = [w && w.note, m && m.note].filter(Boolean).join(' / ');
       return [d, w ? round1(toW(w.kg)) : '', ...used.map(s => (m && m.values[s.key] != null ? round1(siteToDisplay(s.key, m.values[s.key])) : '')), q(notes)].join(',');
     });
-    download(`fittrack-${fileSlug()}-body-${todayStr()}.csv`, [header.join(','), ...rows].join('\n'), 'text/csv');
+    download(`quokkafit-${fileSlug()}-body-${todayStr()}.csv`, [header.join(','), ...rows].join('\n'), 'text/csv');
   });
 
   // Restore a backup into the current profile, or import it as a new profile.
@@ -2395,7 +2395,7 @@
       const raw = JSON.parse(await file.text());
       return { raw, data: normalize(raw) };
     } catch (err) {
-      alert('That file could not be read as a FitTrack backup.');
+      alert('That file could not be read as a QuokkaFit backup.');
       return null;
     }
   }

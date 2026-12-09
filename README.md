@@ -1,4 +1,4 @@
-# FitTrack
+# QuokkaFit
 
 A free, private tracker for your weight, body measurements and workouts. It needs no account, no server and no subscription. Everything is saved in your own browser on your own device.
 
@@ -37,7 +37,7 @@ It's a plain static website: `index.html`, `styles.css` and `app.js`. There's no
 | Variable | What it does |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string. Turns accounts on. Tables are created automatically. On Railway: `${{Postgres.DATABASE_URL}}`. |
-| `RESEND_API_KEY`, `MAIL_FROM` | Optional. Turns on password reset by email via [Resend](https://resend.com), e.g. `MAIL_FROM="FitTrack <no-reply@yourdomain.com>"`. |
+| `RESEND_API_KEY`, `MAIL_FROM` | Optional. Turns on password reset by email via [Resend](https://resend.com), e.g. `MAIL_FROM="QuokkaFit <noreply@quokkafit.com>"`. |
 | `PUBLIC_URL` | Optional. The app's address, used in reset emails. Defaults to the Railway domain. |
 | `DATA_DIR` | Where sync-code data is kept (defaults to the Railway volume, or `.data/`). |
 
